@@ -30,6 +30,9 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     sectorException: { mode: 'soft', weight: 8 },
     charge: { mode: 'hard', weight: 60 },
     trainee: { mode: 'soft', weight: 10 },
+    noviceMax: { mode: 'soft', weight: 15 },
+    noviceOver: { mode: 'soft', weight: 2 },
+    noviceOff: { mode: 'soft', weight: 10 },
     maxConsecDuty: { mode: 'hard', weight: 30 },
     maxConsecTotal: { mode: 'hard', weight: 40 },
     transition: { mode: 'hard', weight: 50 },
@@ -51,6 +54,8 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
   nightOffDays: mode === 2 ? 1 : 2,
   patterns: [['N', 'OFF', 'N'], ['D', 'OFF', 'D']],
   wishOffCap: 4,
+  novicePerDuty: 1,
+  noviceExtra: 1,
 });
 
 export const need = (min: number, max: number, sectors: number[]): StaffNeed => ({ min, max, charge: 1, sectors });
@@ -60,7 +65,7 @@ export const sameNeeds = (n: StaffNeed): Record<DayType, StaffNeed> => ({
 
 export const newNurse = (p: Partial<Nurse> = {}): Nurse => ({
   id: crypto.randomUUID(), group: 'A팀', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
-  charge: 'no', trainFrom: '', trainTo: '', preceptor: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
+  charge: 'no', trainFrom: '', trainTo: '', preceptor: null, novice: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
   partTimeMax: null, minDays: null, maxDays: null, weekly: [], fairExclude: false, remark: '', ...p,
 });
 

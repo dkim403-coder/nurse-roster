@@ -19,9 +19,13 @@ function messy(seed: number): Config {
   c.settings.chargeSeat = seed % 2 ? 'separate' : 'shared';
   c.nurses[7].trainFrom = '2026-12-18';
   c.nurses[8].preceptor = { id: 'n2', from: '2026-12-16', to: '2026-12-22', mode: hs() };
+  c.nurses[8].novice = { from: '2026-12-23', to: '' };
+  c.nurses[6].novice = { from: '', to: '2026-12-20' };
+  c.settings.refOff = 4 + (seed % 5); c.settings.refHours = seed % 2 ? 168 : 40;
   const k = c.settings.constraints;
   for (const x of Object.values(k.rules)) x.mode = hs();
   k.rules.pattern.mode = 'soft';
+  k.novicePerDuty = 1; k.noviceExtra = seed % 3;
   Object.assign(k, { maxConsecDuty: { D: 2, E: 2, N: 2 }, maxConsecTotal: 3, nightOffDays: 2, minRestHours: 26 });
   for (const d of c.settings.duties) c.settings.needs[d.id] = sameNeeds(need(2, 3, [1, 1, 0]));
   for (const x of Object.values(c.settings.needs.D)) x.charge = seed % 4 === 1 ? 2 : 1;
@@ -120,6 +124,20 @@ describe('생성', () => {
         else expect(role('C')).toEqual([top]);
       }
     }
+  }, 40000);
+
+  it('막 독립한 사람은 기존 인원이 다 찬 날에도 넣어 근무일수를 채운다', async () => {
+    const cfg = sampleConfig();
+    for (const x of Object.values(cfg.settings.needs.D)) x.max = x.min;
+    const nv = cfg.nurses[10];
+    nv.preceptor = { id: 'n04', from: '2026-12-16', to: '2026-12-22', mode: 'hard' };
+    nv.novice = { from: '2026-12-23', to: '' }; nv.minDays = nv.maxDays = null;
+    cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 10 };
+    const p = compile(cfg), out = await generate({ cfg, seed: 3 }, solver), rep = check(p, out.roster);
+    expect(p.target[10]).toBe(14); // 168시간 / 12시간
+    expect(out.ok).toBe(true);
+    expect(rep.hard).toBe(0);
+    expect(rep.violations.filter((v) => v.rule === 'noviceOff')).toEqual([]);
   }, 40000);
 
   it('해가 없으면 증명하고 걸리는 날짜와 근무자를 알려준다', async () => {

@@ -132,6 +132,8 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
     const total = () => { const e = new Expr(); for (let t = 0; t < T; t++) e.plus(work(n, C + t)); return e; };
     if (nurse.minDays != null) lp.le(new Expr().plus(total(), -1), -nurse.minDays, R.workdays.mode, R.workdays.weight);
     if (nurse.maxDays != null) lp.le(total(), nurse.maxDays, R.workdays.mode, R.workdays.weight);
+    const goal = p.target[n];
+    if (goal != null) lp.le([total(), new Expr().plus(total(), -1).plus(Object.assign(new Expr(), { c: 2 * goal }))], goal, R.noviceOff.mode, R.noviceOff.weight);
     if (nurse.partTimeMax != null) lp.le(total(), nurse.partTimeMax, 'hard', 0);
   }
 
@@ -139,9 +141,15 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
     for (let s = 1; s <= S; s++) {
       const need = p.need[t][s];
       if (!need) continue;
-      const all = new Expr(), ch = new Expr();
-      for (let n = 0; n < N; n++) { if (p.shadow[n][t]) continue; all.plus(is(n, C + t, s)); if (p.capable[n][t]) ch.plus(is(n, C + t, s)); }
-      lp.le(new Expr().plus(all), need.max, R.staffing.mode, R.staffing.weight);
+      const all = new Expr(), ch = new Expr(), nv = new Expr();
+      for (let n = 0; n < N; n++) { if (p.shadow[n][t]) continue; all.plus(is(n, C + t, s)); if (p.novice[n][t]) nv.plus(is(n, C + t, s)); if (p.capable[n][t]) ch.plus(is(n, C + t, s)); }
+      if (p.noviceDay[t]) {
+        const extra = new Expr().plus(all);
+        extra.c -= c.noviceExtra;
+        lp.le([new Expr().plus(all).plus(nv, -1), extra], need.max, R.staffing.mode, R.staffing.weight);
+        lp.le(new Expr().plus(all), need.max, R.noviceOver.mode, R.noviceOver.weight);
+        lp.le(new Expr().plus(nv), c.novicePerDuty, R.noviceMax.mode, R.noviceMax.weight);
+      } else lp.le(new Expr().plus(all), need.max, R.staffing.mode, R.staffing.weight);
       lp.le(new Expr().plus(all, -1), -need.min, R.staffing.mode, R.staffing.weight);
       if (need.min > 0) lp.le(new Expr().plus(ch, -1), -need.charge, R.charge.mode, R.charge.weight);
       else if (need.charge) lp.le(p.nurses.map((_, n) => n).filter((n) => !p.shadow[n][t]).map((n) => new Expr().plus(is(n, C + t, s), need.charge).plus(ch, -1)), 0, R.charge.mode, R.charge.weight);

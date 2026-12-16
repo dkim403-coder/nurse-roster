@@ -16,7 +16,7 @@ export type DayType = 'weekday' | 'weekend' | 'holiday';
 export interface StaffNeed { min: number; max: number; /** 꼭 있어야 하는 차지 인원 */ charge: number; /** 섹터별 필요 인원 */ sectors: number[] }
 
 export const RULE_KEYS = [
-  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'trainee', 'maxConsecDuty', 'maxConsecTotal',
+  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'trainee', 'noviceMax', 'noviceOver', 'noviceOff', 'maxConsecDuty', 'maxConsecTotal',
   'transition', 'minRest', 'nightOff', 'pattern', 'workdays', 'fairNight', 'fairWeekend', 'fairHoliday',
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
@@ -36,6 +36,10 @@ export interface Constraints {
   /** 토큰은 듀티 id 또는 'OFF' */
   patterns: string[][];
   wishOffCap: number;
+  /** 한 듀티에 들어가는 독립 초기 인원 상한 */
+  novicePerDuty: number;
+  /** 독립 초기인 사람이 있을 때 최대 인원을 넘겨도 되는 수 */
+  noviceExtra: number;
 }
 
 export interface Settings {
@@ -83,6 +87,8 @@ export interface Nurse {
   trainTo: string;
   /** 프리셉터 기간. 이 동안 근무표에는 나오지만 인원·섹터·차지에는 세지 않고, 프리셉터와 같은 근무를 한다 */
   preceptor: Preceptor | null;
+  /** 독립 초기 기간. 최소 인원에는 세고 최대 인원에는 세지 않는다. 날짜를 비우면 근무표 기간 전체 */
+  novice: { from: string; to: string } | null;
   /** 배정 가능한 듀티. 빈 배열이면 기본 듀티 전체 */
   allowed: string[];
   randomOff: number;

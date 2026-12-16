@@ -10,6 +10,8 @@ import { BulkDialog } from './BulkDialog.tsx';
 import { CHARGE, Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
 
+const nextDay = (d?: string) => (d && isDate(d) ? addDays(d, 1) : '');
+
 const HS = ['hard', 'soft'] as const;
 
 /** 근무자를 지우고 이월·동반·기피 쌍에서도 뺀다 */
@@ -61,7 +63,7 @@ export function NurseTab({ store }: { store: Store }) {
                 <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
                 <td><select aria-label="본래 섹터" value={n.sector} onChange={(e) => set((x) => { x.sector = +e.target.value; x.exceptions = x.exceptions.filter((k) => k < x.sector); })}>{s.sectors.map((_, k) => <option key={k} value={k + 1}>{k + 1}</option>)}</select></td>
                 <td><select aria-label={`${n.name} 차지`} value={n.charge} onChange={(e) => set((x) => { x.charge = e.target.value as ChargeLevel; })}>{Object.entries(CHARGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : '', n.preceptor ? '프리셉터 기간' : ''].filter(Boolean).join(', ')}</td>
+                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : '', n.preceptor ? '프리셉터 기간' : '', n.novice ? '독립 초기' : ''].filter(Boolean).join(', ')}</td>
               </tr>;
             })}
           </tbody></table></div>
@@ -147,10 +149,18 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
         <div className="set"><Check checked={!!n.preceptor} onChange={(b) => set((x) => { x.preceptor = b ? { id: '', from: '', to: '', mode: 'hard' } : null; })}>프리셉터 기간</Check>
           {n.preceptor && <>
             <select aria-label="프리셉터" value={n.preceptor.id} onChange={(e) => set((x) => { x.preceptor!.id = e.target.value; })}><option value="">프리셉터 선택</option>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-            {period(n.preceptor.from, n.preceptor.to, '프리셉터 기간', (a, b) => set((x) => { x.preceptor!.from = a; x.preceptor!.to = b; }))}
+            {period(n.preceptor.from, n.preceptor.to, '프리셉터 기간', (a, b) => set((x) => {
+              // 독립 초기 시작일을 따로 고치지 않았으면 프리셉터 종료 다음 날을 따라간다
+              if (x.novice && x.novice.from === nextDay(x.preceptor!.to)) x.novice.from = nextDay(b);
+              x.preceptor!.from = a; x.preceptor!.to = b;
+            }))}
             <ModePick label="프리셉터 동행 방식" value={n.preceptor.mode} options={HS} onChange={(m) => set((x) => { x.preceptor!.mode = m; })} /></>}
         </div>
         {n.preceptor && <p className="hint">이 기간에는 근무표와 근무시간에는 나오지만 듀티 인원, 섹터, 차지에는 세지 않습니다. 프리셉터와 같은 날 같은 듀티로 근무하고, 본인 휴가나 희망 오프가 있는 날만 쉽니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
+        <div className="set"><Check checked={!!n.novice} onChange={(b) => set((x) => { x.novice = b ? { from: nextDay(x.preceptor?.to), to: '' } : null; })}>독립 초기</Check>
+          {n.novice && period(n.novice.from, n.novice.to, '독립 초기', (a, b) => set((x) => { x.novice = { from: a, to: b }; }))}
+        </div>
+        {n.novice && <p className="hint">이 기간에는 최소 인원에는 세고 최대 인원에는 세지 않습니다. 오프가 기준 OFF 수({s.refOff}개)보다 많아지면 근무를 더 넣고, 이때 듀티 최대 인원을 {s.constraints.noviceExtra}명까지 넘길 수 있습니다. 근무시간은 기준({s.refHours}시간)을 넘기지 않습니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
       </div>
 
       <h3>듀티와 섹터</h3>

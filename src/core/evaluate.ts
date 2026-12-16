@@ -7,7 +7,7 @@ import { OFF } from './types.ts';
 
 export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty' | 'role' | 'preceptor', string> = {
   staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
-  charge: '차지 인원', trainee: '차지 트레이닝 겹침', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
+  charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
   minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
   fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
   mentor: '동반 지정', avoid: '기피 쌍', wish: '희망 오프·휴가', weekly: '주간 갯수',
@@ -111,9 +111,15 @@ export function rowCost(p: Problem, n: number, r: Int8Array, off: Uint8Array, si
 
   if (N.minDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, N.minDays - worked, () => [], () => `근무 ${worked}일 (최소 ${N.minDays}일)`);
   if (N.maxDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, worked - N.maxDays, () => [], () => `근무 ${worked}일 (최대 ${N.maxDays}일)`);
+  const goal = p.target[n];
+  if (goal != null) hit('noviceOff', R.noviceOff.mode, R.noviceOff.weight, Math.abs(worked - goal), () => [], () => `근무 ${worked}일 (기준 OFF 수와 근무시간에 맞춘 ${goal}일)`);
   if (N.partTimeMax != null) hit('partTime', 'hard', 0, worked - N.partTimeMax, () => [], () => `근무 ${worked}일 (파트타임 최대 ${N.partTimeMax}일)`);
   return cost;
 }
+
+/** 최대 인원을 넘긴 수. 독립 초기인 사람은 세지 않되, 전체는 '초과 허용 인원'까지만 넘길 수 있다. */
+export const overMax = (p: Problem, all: number, novices: number, max: number) =>
+  Math.max(0, all - novices - max, novices ? all - max - p.cfg.settings.constraints.noviceExtra : 0);
 
 /** 하루치 비용(섹터 제외): 인원, 차지, 동반, 기피. state(n)은 그날의 상태. */
 export function dayCost(p: Problem, t: number, state: (n: number) => number, sink?: Sink): number {
@@ -124,14 +130,18 @@ export function dayCost(p: Problem, t: number, state: (n: number) => number, sin
     cost += count * (mode === 'hard' ? HARD : w);
     sink?.(rule, mode === 'hard', w, count, ns, [t], msg);
   };
-  const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1), tr = new Int16Array(p.S + 1);
-  for (let n = 0; n < p.nurses.length; n++) { if (p.shadow[n][t]) continue; const s = state(n); cnt[s]++; if (p.capable[n][t]) ch[s]++; else if (p.train[n][t]) tr[s]++; }
+  const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1), tr = new Int16Array(p.S + 1), nv = new Int16Array(p.S + 1);
+  for (let n = 0; n < p.nurses.length; n++) { if (p.shadow[n][t]) continue; const s = state(n); cnt[s]++; if (p.novice[n][t]) nv[s]++; if (p.capable[n][t]) ch[s]++; else if (p.train[n][t]) tr[s]++; }
   for (let s = 1; s <= p.S; s++) {
     const need = p.need[t][s];
     if (!need) continue;
     const name = p.cfg.settings.duties[s - 1].short, k = cnt[s];
     hit('staffing', R.staffing.mode, R.staffing.weight, need.min - k, [], () => `${name} ${k}명 (최소 ${need.min}명)`);
-    hit('staffing', R.staffing.mode, R.staffing.weight, k - need.max, [], () => `${name} ${k}명 (최대 ${need.max}명)`);
+    hit('staffing', R.staffing.mode, R.staffing.weight, overMax(p, k, nv[s], need.max), [], () => `${name} ${k}명 (최대 ${need.max}명${nv[s] ? `, 독립 초기 ${nv[s]}명 포함` : ''})`);
+    if (p.noviceDay[t]) {
+      hit('noviceOver', R.noviceOver.mode, R.noviceOver.weight, k - need.max, [], () => `${name} ${k}명 (최대 ${need.max}명보다 ${k - need.max}명 많음)`);
+      hit('noviceMax', R.noviceMax.mode, R.noviceMax.weight, nv[s] - c.novicePerDuty, [], () => `${name} 독립 초기 ${nv[s]}명 (${c.novicePerDuty}명까지)`);
+    }
     if (k > 0 || need.min > 0) hit('charge', R.charge.mode, R.charge.weight, need.charge - ch[s], [], () => `${name} 차지 가능자 ${ch[s]}명 (필요 ${need.charge}명)`);
     if (need.charge) hit('trainee', R.trainee.mode, R.trainee.weight, tr[s] - 1, [], () => `${name} 차지 트레이닝 ${tr[s]}명 (1명까지)`);
   }

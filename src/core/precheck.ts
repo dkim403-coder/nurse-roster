@@ -30,6 +30,7 @@ export function inputErrors(cfg: Config): string[] {
     const pr = n.preceptor;
     if (pr && !cfg.nurses.some((x) => x.id === pr.id && x.id !== n.id)) out.push(`${n.name}: 프리셉터 기간을 함께할 프리셉터를 고르세요.`);
     if (pr && pr.from && pr.to && pr.to < pr.from) out.push(`${n.name}: 프리셉터 기간의 종료일이 시작일보다 빠릅니다.`);
+    if (n.novice?.from && n.novice.to && n.novice.to < n.novice.from) out.push(`${n.name}: 독립 초기 기간의 종료일이 시작일보다 빠릅니다.`);
     if (n.charge === 'train' && n.trainFrom && n.trainTo && n.trainTo < n.trainFrom) out.push(`${n.name}: 트레이닝 기간의 종료일이 시작일보다 빠릅니다.`);
     if (n.sector > s.sectors.length) out.push(`${n.name}: 본래 섹터 ${n.sector}이(가) 없는 섹터입니다.`);
   }

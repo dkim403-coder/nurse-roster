@@ -43,6 +43,11 @@ export interface Problem {
   shadow: boolean[][];
   /** 프리셉티 a가 프리셉터 b의 근무를 따라간다. days[d]: 'same'=똑같이, 'within'=휴가·오프 입력이 있어 쉬어도 됨, null=기간 밖 */
   follows: { a: number; b: number; hard: boolean; days: ('same' | 'within' | null)[] }[];
+  /** [n][d] 독립 초기라 최대 인원에 세지 않는 날 */
+  novice: boolean[][];
+  noviceDay: boolean[]; // 독립 초기인 사람이 한 명이라도 있는 날
+  /** 독립 초기인 사람이 채울 근무일수. 해당 없으면 null */
+  target: (number | null)[];
   capable: boolean[][]; // [n][d] 차지 가능
   train: boolean[][]; // [n][d] 그날 차지 트레이닝 중
   /** 날짜별로 차지 자리에 앉는 우선순위 */
@@ -128,6 +133,18 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
 
   const shadow = nurses.map((n) => days.map((d) => !!n.preceptor && (!n.preceptor.from || d >= n.preceptor.from) && (!n.preceptor.to || d <= n.preceptor.to)));
 
+  const novice = nurses.map((n, i) => days.map((d, t) => !shadow[i][t] && !!n.novice && (!n.novice.from || d >= n.novice.from) && (!n.novice.to || d <= n.novice.to)));
+  // 기준 OFF 수를 남기고 모두 근무하되, 휴가 인정 시간을 포함해 기준 근무시간은 넘기지 않는다(12시간 근무에서 지나치게 많아지지 않도록).
+  const target = nurses.map((n, i) => {
+    if (!novice[i].some(Boolean)) return null;
+    let leave = 0, credit = 0;
+    restCode[i].forEach((code, t) => { if (!offCount[i][t]) { leave++; credit += s.leaveTypes.find((l) => l.id === code)?.hours ?? 0; } });
+    const hours = Math.max(0, ...s.duties.filter((_, k) => allowed[i][k + 1]).map((d) => d.hours));
+    const byHours = s.refHours > 0 && hours > 0 ? Math.floor((s.refHours - credit) / hours) : Infinity;
+    const want = Math.max(n.minDays ?? 0, Math.min(T - leave - s.refOff, byHours));
+    return Math.max(0, Math.min(want, n.maxDays ?? Infinity, n.partTimeMax ?? Infinity));
+  });
+
   // 공정성 비교 대상: 파트타임, 공정성 제외, 휴가와 프리셉터 기간으로 기간의 30% 이상을 비우는 사람은 뺀다
   const bases = dutyIds.map((_, k) => k + 1).filter((k) => base[k]);
   const pool = nurses.flatMap((n, i) => {
@@ -156,7 +173,7 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
     carryOff: codes.map((r) => Uint8Array.from({ length: C }, (_, i) => (r[i] ? isOff(r[i]!) : 0))),
     carryKnown: codes.map((r) => Array.from({ length: C }, (_, i) => !!r[i])),
     need: types.map((ty) => [null, ...s.duties.map((d) => (d.custom ? null : s.needs[d.id]?.[ty] ?? null))]),
-    shadow, capable, train,
+    shadow, novice, noviceDay: days.map((_, t) => novice.some((r) => r[t])), target, capable, train,
     follows: nurses.flatMap((n, a) => {
       const b = n.preceptor ? index.get(n.preceptor.id) : undefined;
       return b === undefined || b === a ? [] : [{ a, b, hard: n.preceptor!.mode === 'hard', days: days.map((d, t) => (!shadow[a][t] ? null : n.entries[d] || covers(n.longLeaves, d) ? 'within' as const : 'same' as const)) }];

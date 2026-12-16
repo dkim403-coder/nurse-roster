@@ -74,6 +74,31 @@ describe('역할·쌍', () => {
     c.nurses[1].entries['2026-12-14'] = { code: 'annual', wish: false };
     expect(counts(c, 'D . .', 'annual . .')).toEqual({});
   });
+  it('독립 초기인 사람은 최소 인원에 세고 최대 인원에는 세지 않는다', () => {
+    const c = on(on(tiny([{}, {}, {}, { novice: { from: '2026-12-14', to: '2026-12-14' } }], 2), 'staffing'), 'noviceOver', 'soft');
+    c.settings.needs.D = sameNeeds(need(2, 2, [0, 0, 0]));
+    expect(counts(c, 'D D', '. D', '. .', 'D .')).toEqual({}); // 기존 1 + 신규 1
+    expect(counts(c, 'D D', 'D D', '. .', 'D .')).toEqual({ noviceOver: 1 }); // 기존 2 + 신규 1
+    expect(counts(c, 'D D', 'D D', '. .', '. D')).toEqual({ staffing: 1 }); // 기간이 끝난 뒤에는 일반 인원
+    expect(counts(c, 'D D', 'D D', 'D .', '. .')).toEqual({ staffing: 1, noviceOver: 1 }); // 기존만 3
+    expect(counts(c, '. D', '. D', '. .', 'D .')).toEqual({ staffing: 1 }); // 모자람
+  });
+  it('독립 초기 초과 허용 인원과 듀티당 인원을 지킨다', () => {
+    const c = on(on(tiny([{}, { novice: { from: '', to: '' } }, { novice: { from: '', to: '' } }], 1), 'staffing'), 'noviceMax', 'soft');
+    c.settings.needs.D = sameNeeds(need(1, 1, [0, 0, 0]));
+    expect(counts(c, 'D', 'D', '.')).toEqual({});
+    expect(counts(c, 'D', 'D', 'D')).toEqual({ staffing: 1, noviceMax: 1 });
+    c.settings.constraints.noviceExtra = 2; c.settings.constraints.novicePerDuty = 2;
+    expect(counts(c, 'D', 'D', 'D')).toEqual({});
+  });
+  it('독립 초기인 사람의 근무일수를 기준 OFF 수와 근무시간에 맞춘다', () => {
+    const c = on(tiny([{ novice: { from: '2026-12-16', to: '' }, entries: { '2026-12-20': { code: 'annual', wish: false } } }], 7, 3), 'noviceOff', 'soft');
+    c.settings.refOff = 2; c.settings.refHours = 168;
+    expect(counts(c, 'D D . D . D annual')).toEqual({});
+    expect(counts(c, 'D D . . . D annual')).toEqual({ noviceOff: 1 });
+    c.settings.refHours = 32; // 연차 8시간 + 3일
+    expect(counts(c, 'D D . . . D annual')).toEqual({});
+  });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);
     c.mentors = [{ junior: 'n0', senior: 'n1', mode: 'hard' }];
