@@ -70,29 +70,30 @@ export const sameNeeds = (n: StaffNeed): Record<DayType, StaffNeed> => ({
 });
 
 export const newNurse = (p: Partial<Nurse> = {}): Nurse => ({
-  id: crypto.randomUUID(), group: 'A팀', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
+  id: crypto.randomUUID(), group: '', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
   charge: 'no', trainFrom: '', trainTo: '', preceptor: null, novice: null, counted: null, prefer: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
   partTimeMax: null, minDays: null, maxDays: null, weekly: [], fairExclude: false, remark: '', ...p,
 });
 
 export const defaultSettings = (mode: 2 | 3): Settings => ({
   dept: '', start: '2026-12-16', end: '2027-01-15', shiftMode: mode, duties: baseDuties(mode), weekStart: 1,
-  refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'], chargeSeat: 'shared',
+  refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'], chargeSeat: 'shared', groups: [],
   needs: Object.fromEntries(baseDuties(mode).map((d) => [d.id, sameNeeds(need(5, null, [1, 2, 2], 6))])),
   leaveTypes: defaultLeaves(), constraints: defaultConstraints(mode), holidayOverrides: {}, memos: {},
   pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26', showRoles: false },
   engine: { kind: 'auto', candidates: 3, timeLimit: 20 },
 });
 
-/** 처음 열었을 때의 예시. 지울 것이 없도록 근무자는 수간호사 한 명, 섹터는 1개만 둔다. */
+/** 처음 열었을 때의 예시. 바로 생성해 볼 수 있도록 관리자 한 명과 근무자 네 명, 섹터 1개를 두고 그룹은 나누지 않는다. */
 export function starterConfig(): Config {
   const s = defaultSettings(2);
   s.dept = '예시 병동';
   s.sectors = ['섹터 1'];
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = { D: sameNeeds(need(1, null, [1])), N: sameNeeds(need(1, null, [1])) };
-  const head = newNurse({ id: 'n1', group: '관리', title: '수간호사', name: '홍길동', allowed: ['P'] });
-  return { settings: s, nurses: [head], mentors: [], avoids: [], carry: {} };
+  const head = newNurse({ id: 'n1', title: '수간호사', name: '이범호', allowed: ['P'] });
+  const staff = ['양현종', '김도영', '윤석민', '김다운'].map((name, i) => newNurse({ id: `n${i + 2}`, name, charge: 'yes' }));
+  return { settings: s, nurses: [head, ...staff], mentors: [], avoids: [], carry: {} };
 }
 
 /** 새 근무자의 기본값. 마지막 사람과 비슷하게 두되, 상근처럼 듀티가 고정된 사람의 직책과 그룹은 따라가지 않는다. */
@@ -105,6 +106,7 @@ export function likeLast(nurses: Nurse[]): Partial<Nurse> {
 export function sampleConfig(): Config {
   const s = defaultSettings(2);
   s.dept = '내과계 중환자실';
+  s.groups = ['관리', 'A팀', 'B팀'];
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = {
     D: { weekday: need(7, 8, [2, 2, 3]), weekend: need(6, 7, [2, 2, 2]), holiday: need(6, 7, [2, 2, 2]) },

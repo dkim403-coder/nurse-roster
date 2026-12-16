@@ -1,4 +1,4 @@
-import type { Cell, Settings } from './types.ts';
+import type { Cell, Nurse, Settings } from './types.ts';
 import { OFF } from './types.ts';
 
 export interface RowSummary { duty: Record<string, number>; leave: Record<string, number>; off: number; hours: number }
@@ -15,6 +15,9 @@ export function summarize(cells: Cell[], s: Pick<Settings, 'duties' | 'leaveType
   }
   return r;
 }
+
+/** 표에서 구분선을 긋는 데 쓰는 그룹. 그룹을 나누지 않거나 없어진 그룹이면 빈 글자 */
+export const groupOf = (n: Pick<Nurse, 'group'>, s: Pick<Settings, 'groups'>) => (s.groups.includes(n.group) ? n.group : '');
 
 export const cellLabel = (c: string, s: Pick<Settings, 'duties' | 'leaveTypes'>) =>
   c === OFF ? OFF : s.duties.find((d) => d.id === c)?.short ?? s.leaveTypes.find((l) => l.id === c)?.label ?? c;

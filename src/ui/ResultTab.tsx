@@ -5,7 +5,7 @@ import { holidayName } from '../core/holidays.ts';
 import { inputErrors } from '../core/precheck.ts';
 import { markRoles } from '../core/roles.ts';
 import { cap, compile, sectorKind } from '../core/problem.ts';
-import { cellLabel, summarize } from '../core/summary.ts';
+import { cellLabel, groupOf, summarize } from '../core/summary.ts';
 import type { Cell, Config, Result, Violation } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
 import { toRoster } from '../engine/common.ts';
@@ -187,8 +187,8 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           <tbody>
             {p.nurses.map((n, i) => {
               const cells = row(n.id), sum = summarize(cells, s);
-              return <tr key={n.id} className={i > 0 && p.nurses[i - 1].group !== n.group ? 'first' : ''}>
-                <th className="who" scope="row" title={`${n.group} ${n.title}`}>{n.name}<small>{n.sector}{n.charge !== 'no' && (n.charge === 'yes' ? ' 차지' : ' 트레이닝')}</small></th>
+              return <tr key={n.id} className={i > 0 && groupOf(p.nurses[i - 1], s) !== groupOf(n, s) ? 'first' : ''}>
+                <th className="who" scope="row" title={`${groupOf(n, s)} ${n.title}`.trim()}>{n.name}<small>{n.sector}{n.charge !== 'no' && (n.charge === 'yes' ? ' 차지' : ' 트레이닝')}</small></th>
                 {cells.map((c, t) => {
                   const d = s.duties.find((x) => x.id === c.c), en = n.entries[days[t]], wish = en?.wish && en.code === c.c, mark = marks.get(`${n.id}|${days[t]}`);
                   const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');

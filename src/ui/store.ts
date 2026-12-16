@@ -25,7 +25,10 @@ export function parseAppData(raw: unknown): AppData {
     const s = x.settings!, base = defaultSettings(s.shiftMode === 3 ? 3 : 2);
     return {
       settings: {
-        ...base, ...s, needs: needs(s.needs ?? base.needs),
+        ...base, ...s,
+        // 그룹 목록이 없던 때의 자료는 근무자에게 적힌 그룹을 그대로 쓴다
+        groups: s.groups ?? [...new Set(x.nurses!.map((n) => n.group).filter(Boolean))],
+        needs: needs(s.needs ?? base.needs),
         constraints: { ...base.constraints, ...s.constraints, rules: { ...base.constraints.rules, ...s.constraints?.rules }, weights: { ...base.constraints.weights, ...s.constraints?.weights } },
         pdf: { ...base.pdf, ...s.pdf }, engine: { ...base.engine, ...s.engine },
       },

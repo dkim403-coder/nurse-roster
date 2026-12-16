@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable';
 import { DOW, dotted, dow, range } from '../core/dates.ts';
 import { holidayName } from '../core/holidays.ts';
 import { isExcluded } from '../core/problem.ts';
-import { cellLabel, summarize } from '../core/summary.ts';
+import { cellLabel, groupOf, summarize } from '../core/summary.ts';
 import type { Config, Nurse, Roster } from '../core/types.ts';
 
 export interface PdfFonts { regular: string; bold: string } // base64 TTF
@@ -118,7 +118,7 @@ export function buildPdf(cfg: Config, roster: Roster, start: string, end: string
       // 성명 열 오른쪽 세로선
       if (column.index === 1 && !(section === 'head' && i === 0)) thick.push([x + c.width, y, x + c.width, y + c.height]);
       // 그룹이 바뀌는 곳과 장기휴가자 시작의 가로선
-      if (section === 'body' && column.index === 0 && (i === active.length || (i > 0 && i < active.length && active[i].group !== active[i - 1].group))) thick.push([M, y, M + full, y]);
+      if (section === 'body' && column.index === 0 && (i === active.length || (i > 0 && i < active.length && groupOf(active[i], s) !== groupOf(active[i - 1], s)))) thick.push([M, y, M + full, y]);
     },
   });
   doc.setDrawColor(0); doc.setLineWidth(0.5); doc.setLineCap('butt');

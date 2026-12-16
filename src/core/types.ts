@@ -56,6 +56,8 @@ export interface Settings {
   sectors: string[];
   /** separate: 차지는 섹터를 맡지 않는 별도 자리. shared: 차지도 섹터를 맡는다 */
   chargeSeat: 'separate' | 'shared';
+  /** 근무자 그룹 이름. 빈 배열이면 그룹을 나누지 않는다 */
+  groups: string[];
   needs: Record<string, Record<DayType, StaffNeed>>;
   leaveTypes: LeaveType[];
   constraints: Constraints;

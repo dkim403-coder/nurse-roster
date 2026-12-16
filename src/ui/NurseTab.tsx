@@ -3,12 +3,38 @@ import { likeLast, newNurse } from '../core/defaults.ts';
 import { addDays, isDate, md, range } from '../core/dates.ts';
 import { dayType, holidayName } from '../core/holidays.ts';
 import { isExcluded } from '../core/problem.ts';
-import { cellLabel } from '../core/summary.ts';
+import { cellLabel, groupOf } from '../core/summary.ts';
 import type { ChargeLevel, Config, DayEntry, Nurse, Settings, WeeklyTarget } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
 import { BulkDialog } from './BulkDialog.tsx';
 import { CHARGE, Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
+
+/** 그룹을 나눌지, 몇 개로 나눌지, 이름은 무엇인지 */
+function Groups({ store }: { store: Store }) {
+  const { config, edit } = store, g = config.settings.groups;
+  const free = (list: string[]) => { let i = 0; while (list.includes(`${String.fromCharCode(65 + i)}팀`)) i++; return `${String.fromCharCode(65 + i)}팀`; };
+  const resize = (k: number) => edit((c) => { const t = c.settings; t.groups = t.groups.slice(0, k); while (t.groups.length < k) t.groups.push(free(t.groups)); });
+  const rename = (i: number, to: string) => edit((c) => {
+    const from = c.settings.groups[i];
+    c.settings.groups[i] = to;
+    for (const n of c.nurses) if (n.group === from) n.group = to;
+  });
+  return <div className="set groups">
+    <span className="cap">그룹</span>
+    <span className="seg" role="group" aria-label="그룹 나누기">
+      <button type="button" className={g.length ? '' : 'on'} aria-pressed={!g.length} onClick={() => edit((c) => { c.settings.groups = []; })}>나누지 않음</button>
+      <button type="button" className={g.length ? 'on' : ''} aria-pressed={g.length > 0} onClick={() => { if (!g.length) edit((c) => { const had = [...new Set(c.nurses.map((n) => n.group).filter(Boolean))]; c.settings.groups = had.length ? had : ['A팀', 'B팀']; }); }}>나누기</button>
+    </span>
+    {g.length > 0 && <><Num label="그룹 개수" min={1} max={20} value={g.length} onChange={(v) => resize(v!)} /> 개 {g.map((x, i) => <GroupName key={`${i}${x}`} label={`그룹 ${i + 1} 이름`} value={x} taken={g} onSave={(v) => rename(i, v)} />)}</>}
+  </div>;
+}
+/** 입력을 마칠 때 저장한다. 글자마다 저장하면 잠깐 같은 이름이 된 두 그룹이 합쳐질 수 있다. 빈 이름과 겹치는 이름은 되돌린다. */
+function GroupName({ value, taken, label, onSave }: { value: string; taken: string[]; label: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value), v = text.trim(), bad = v !== value && (!v || taken.includes(v));
+  return <input className={`short${bad ? ' bad' : ''}`} aria-label={label} title={bad ? '비어 있거나 이미 있는 이름입니다' : label} value={text} onChange={(e) => setText(e.target.value)}
+    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => { if (bad || v === value) setText(value); else onSave(v); }} />;
+}
 
 const bases = (s: Settings) => s.duties.filter((d) => !d.custom);
 /** 기본 듀티 하나만 하는 사람 */
@@ -56,14 +82,15 @@ export function NurseTab({ store }: { store: Store }) {
           const n = newNurse(likeLast(config.nurses));
           edit((c) => { c.nurses.push(n); }); setSel(n.id);
         }}>근무자 추가</button><button type="button" onClick={() => setBulk(true)}>여러 명 추가</button></>}>
+          <Groups store={store} />
           <div className="scroll list"><table className="people"><thead><tr><th><input type="checkbox" aria-label="모두 선택" title="모두 선택" disabled={!config.nurses.length} checked={picked.length > 0 && picked.length === config.nurses.length}
-            ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th><th>그룹</th><th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
+            ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th>{s.groups.length > 0 && <th>그룹</th>}<th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
             {config.nurses.map((n, i) => {
               const set = (fn: (n: Nurse) => void) => edit((c) => fn(c.nurses[i]));
-              return <tr key={n.id} className={`${n.id === sel ? 'sel' : ''}${i > 0 && config.nurses[i - 1].group !== n.group ? ' first' : ''}`} onClick={() => setSel(n.id)} onFocus={() => setSel(n.id)}>
+              return <tr key={n.id} className={`${n.id === sel ? 'sel' : ''}${i > 0 && groupOf(config.nurses[i - 1], s) !== groupOf(n, s) ? ' first' : ''}`} onClick={() => setSel(n.id)} onFocus={() => setSel(n.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${n.name} 선택`} checked={marked.has(n.id)} onChange={(e) => mark(n.id, e.target.checked)} /></td>
                 <td className="order"><button type="button" aria-label={`${n.name} 위로`} disabled={i === 0} onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button><button type="button" aria-label={`${n.name} 아래로`} disabled={i === config.nurses.length - 1} onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button></td>
-                <td><input aria-label="그룹" className="short" value={n.group} onChange={(e) => set((x) => { x.group = e.target.value; })} /></td>
+                {s.groups.length > 0 && <td><select aria-label={`${n.name} 그룹`} value={groupOf(n, s)} onChange={(e) => set((x) => { x.group = e.target.value; })}><option value="">없음</option>{s.groups.map((g) => <option key={g} value={g}>{g}</option>)}</select></td>}
                 <td><input aria-label="직책" value={n.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></td>
                 <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
                 <td><select aria-label="본래 섹터" value={n.sector} onChange={(e) => set((x) => { x.sector = +e.target.value; x.exceptions = x.exceptions.filter((k) => k < x.sector); })}>{s.sectors.map((_, k) => <option key={k} value={k + 1}>{k + 1}</option>)}</select></td>
