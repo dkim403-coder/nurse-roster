@@ -92,7 +92,7 @@ export function starterConfig(): Config {
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = { D: sameNeeds(need(1, null, [1])), N: sameNeeds(need(1, null, [1])) };
   const head = newNurse({ id: 'n1', title: '수간호사', name: '이범호', allowed: ['P'] });
-  const staff = ['양현종', '김도영', '윤석민', '김다운'].map((name, i) => newNurse({ id: `n${i + 2}`, name, charge: 'yes' }));
+  const staff = ['양현종', '김도영', '윤석민', '김다운대로'].map((name, i) => newNurse({ id: `n${i + 2}`, name, charge: 'yes' }));
   return { settings: s, nurses: [head, ...staff], mentors: [], avoids: [], carry: {} };
 }
 

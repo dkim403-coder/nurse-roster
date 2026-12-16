@@ -79,7 +79,7 @@ describe('생성', () => {
 
   it('처음 상태(관리자 1명, 근무자 4명) 그대로 근무표가 나온다', async () => {
     const cfg = starterConfig();
-    expect(cfg.nurses.map((n) => n.name)).toEqual(['이범호', '양현종', '김도영', '윤석민', '김다운']);
+    expect(cfg.nurses.map((n) => n.name)).toEqual(['이범호', '양현종', '김도영', '윤석민', '김다운대로']);
     expect(cfg.settings.groups).toEqual([]);
     expect(newNurse(likeLast(cfg.nurses)).title).toBe('간호사');
     expect(newNurse(likeLast(cfg.nurses.slice(0, 1))).title).toBe('간호사');
