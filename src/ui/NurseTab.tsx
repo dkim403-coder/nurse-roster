@@ -6,6 +6,7 @@ import { isExcluded } from '../core/problem.ts';
 import { cellLabel } from '../core/summary.ts';
 import type { Config, DayEntry, Nurse, WeeklyTarget } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
+import { BulkDialog } from './BulkDialog.tsx';
 import { Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
 
@@ -23,6 +24,7 @@ export function NurseTab({ store }: { store: Store }) {
   const { config, edit } = store, s = config.settings, days = range(s.start, s.end);
   const [sel, setSel] = useState(config.nurses[0]?.id ?? '');
   const [marked, setMarked] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState(false);
   const [view, setView] = useState<'list' | 'carry'>('list');
   const idx = config.nurses.findIndex((n) => n.id === sel), nurse = config.nurses[idx];
   const picked = config.nurses.filter((n) => marked.has(n.id));
@@ -45,7 +47,7 @@ export function NurseTab({ store }: { store: Store }) {
         <Section title={`근무자 ${config.nurses.length}명`} actions={<>{picked.length > 0 && <button type="button" className="danger" onClick={removePicked}>선택한 {picked.length}명 삭제</button>}<button type="button" onClick={() => {
           const last = config.nurses.at(-1), n = newNurse(last && { group: last.group, title: last.title, sector: last.sector, minDays: last.minDays, maxDays: last.maxDays });
           edit((c) => { c.nurses.push(n); }); setSel(n.id);
-        }}>근무자 추가</button></>}>
+        }}>근무자 추가</button><button type="button" onClick={() => setBulk(true)}>여러 명 추가</button></>}>
           <div className="scroll list"><table className="people"><thead><tr><th><input type="checkbox" aria-label="모두 선택" title="모두 선택" disabled={!config.nurses.length} checked={picked.length > 0 && picked.length === config.nurses.length}
             ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th><th>그룹</th><th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
             {config.nurses.map((n, i) => {
@@ -65,6 +67,7 @@ export function NurseTab({ store }: { store: Store }) {
         </Section>
         {nurse ? <Detail key={nurse.id} store={store} nurse={nurse} idx={idx} /> : <Section title="상세"><p className="hint">목록에서 근무자를 선택하세요.</p></Section>}
       </div>}
+      {bulk && <BulkDialog store={store} onClose={() => setBulk(false)} onAdded={() => setMarked(new Set())} />}
     </>
   );
 }
