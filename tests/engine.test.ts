@@ -1,6 +1,6 @@
 import loadHighs from 'highs';
 import { describe, expect, it } from 'vitest';
-import { need, sameNeeds, sampleConfig } from '../src/core/defaults.ts';
+import { need, sameNeeds, sampleConfig, starterConfig } from '../src/core/defaults.ts';
 import { check } from '../src/core/evaluate.ts';
 import { compile } from '../src/core/problem.ts';
 import { HARD } from '../src/core/sectors.ts';
@@ -58,6 +58,16 @@ describe('생성', () => {
     const off = cfg.nurses.find((n) => n.randomOff === 3)!;
     expect(out.roster[off.id].filter((x) => x.rnd)).toHaveLength(3);
   }, 40000);
+
+  it('처음 여는 5명 예시에서 바로 근무표가 나온다', async () => {
+    const cfg = starterConfig();
+    cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 5 };
+    expect(cfg.nurses).toHaveLength(5);
+    const out = await generate({ cfg, seed: 1 }, solver);
+    expect(out.ok).toBe(true);
+    const days = cfg.nurses.map((n) => out.roster[n.id].filter((c) => 'DN'.includes(c.c)).length);
+    expect(Math.max(...days)).toBeLessThanOrEqual(14);
+  }, 20000);
 
   it('랜덤 오프 날짜는 시드마다 다르다', async () => {
     const cfg = sampleConfig();

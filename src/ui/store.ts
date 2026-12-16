@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { defaultSettings, newNurse, sampleConfig } from '../core/defaults.ts';
+import { defaultSettings, newNurse, starterConfig } from '../core/defaults.ts';
 import { isDate } from '../core/dates.ts';
 import type { AppData, Config, Result } from '../core/types.ts';
 
@@ -28,13 +28,13 @@ export function parseAppData(raw: unknown): AppData {
 }
 
 const initial = (): { data: AppData; warn: string } => {
-  const fresh: AppData = { version: 1, config: sampleConfig(), results: [], currentId: null };
+  const fresh: AppData = { version: 1, config: starterConfig(), results: [], currentId: null };
   const raw = localStorage.getItem(KEY);
   if (!raw) return { data: fresh, warn: '' };
   try { return { data: parseAppData(JSON.parse(raw)), warn: '' }; }
   catch {
     localStorage.setItem(`${KEY}-backup`, raw);
-    return { data: fresh, warn: '저장된 자료를 읽지 못해 샘플로 시작합니다. 읽지 못한 자료는 브라우저에 백업으로 남겨 두었습니다.' };
+    return { data: fresh, warn: '저장된 자료를 읽지 못해 예시로 시작합니다. 읽지 못한 자료는 브라우저에 백업으로 남겨 두었습니다.' };
   }
 };
 

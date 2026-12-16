@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { md } from '../core/dates.ts';
-import { sampleConfig } from '../core/defaults.ts';
+import { starterConfig } from '../core/defaults.ts';
 import type { Config, Result } from '../core/types.ts';
 import type { GenerateOutput } from '../engine/generate.ts';
 import { BasicTab } from './BasicTab.tsx';
@@ -56,7 +56,7 @@ export function App() {
             try { const d = parseAppData(JSON.parse(t)); if (confirm('지금 설정과 결과를 불러온 파일의 내용으로 바꿀까요?')) { gen.stop(); store.replace(d); setFailures([]); } setError(''); }
             catch (e) { setError(e instanceof SyntaxError ? 'JSON 파일이 아닙니다.' : (e as Error).message); }
           }}>전체 불러오기</FileButton>
-          <button type="button" className="quiet" onClick={() => { if (confirm('지금 설정과 결과를 모두 지우고 샘플 데이터로 되돌릴까요?')) { gen.stop(); setFailures([]); store.replace({ version: 1, config: sampleConfig(), results: [], currentId: null }); } }}>샘플로 초기화</button>
+          <button type="button" className="quiet" onClick={() => { if (confirm('지금 설정과 결과를 모두 지우고 5명 예시로 되돌릴까요?')) { gen.stop(); setFailures([]); store.replace({ version: 1, config: starterConfig(), results: [], currentId: null }); } }}>예시로 초기화</button>
         </div>
       </header>
       <nav className="tabs" aria-label="화면">{TABS.map((t, i) => <button type="button" key={t} className={i === tab ? 'on' : ''} aria-current={i === tab ? 'page' : undefined} onClick={() => go(i)}>{t}{i === 4 && gen.running && <i className="spin" aria-label="생성 중" />}</button>)}</nav>

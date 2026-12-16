@@ -11,11 +11,28 @@ import type { Store } from './store.ts';
 
 const HS = ['hard', 'soft'] as const;
 
+/** 근무자를 지우고 이월·동반·기피 쌍에서도 뺀다 */
+function removeNurses(c: Config, ids: Set<string>) {
+  c.nurses = c.nurses.filter((n) => !ids.has(n.id));
+  for (const id of ids) delete c.carry[id];
+  c.mentors = c.mentors.filter((m) => !ids.has(m.junior) && !ids.has(m.senior));
+  c.avoids = c.avoids.filter((m) => !ids.has(m.a) && !ids.has(m.b));
+}
+
 export function NurseTab({ store }: { store: Store }) {
   const { config, edit } = store, s = config.settings, days = range(s.start, s.end);
   const [sel, setSel] = useState(config.nurses[0]?.id ?? '');
+  const [marked, setMarked] = useState<Set<string>>(new Set());
   const [view, setView] = useState<'list' | 'carry'>('list');
   const idx = config.nurses.findIndex((n) => n.id === sel), nurse = config.nurses[idx];
+  const picked = config.nurses.filter((n) => marked.has(n.id));
+  const mark = (id: string, on: boolean) => setMarked((m) => { const x = new Set(m); if (on) x.add(id); else x.delete(id); return x; });
+  const removePicked = () => {
+    const names = picked.slice(0, 5).map((n) => n.name).join(', ') + (picked.length > 5 ? ` 외 ${picked.length - 5}명` : '');
+    if (!confirm(`선택한 근무자 ${picked.length}명을 삭제할까요?\n${names}\n\n기피·동반 쌍에서도 빠집니다.`)) return;
+    edit((c) => removeNurses(c, new Set(picked.map((n) => n.id))));
+    setMarked(new Set());
+  };
   const move = (i: number, by: number) => edit((c) => { const [n] = c.nurses.splice(i, 1); c.nurses.splice(i + by, 0, n); });
 
   return (
@@ -25,14 +42,16 @@ export function NurseTab({ store }: { store: Store }) {
         <button type="button" className={view === 'carry' ? 'on' : ''} aria-pressed={view === 'carry'} onClick={() => setView('carry')}>전월 이월</button>
       </div>
       {view === 'carry' ? <Carry store={store} /> : <div className="split">
-        <Section title={`근무자 ${config.nurses.length}명`} actions={<button type="button" onClick={() => {
-          const last = config.nurses.at(-1), n = newNurse({ group: last?.group ?? 'A팀' });
+        <Section title={`근무자 ${config.nurses.length}명`} actions={<>{picked.length > 0 && <button type="button" className="danger" onClick={removePicked}>선택한 {picked.length}명 삭제</button>}<button type="button" onClick={() => {
+          const last = config.nurses.at(-1), n = newNurse(last && { group: last.group, title: last.title, sector: last.sector, minDays: last.minDays, maxDays: last.maxDays });
           edit((c) => { c.nurses.push(n); }); setSel(n.id);
-        }}>근무자 추가</button>}>
-          <div className="scroll list"><table className="people"><thead><tr><th>순서</th><th>그룹</th><th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
+        }}>근무자 추가</button></>}>
+          <div className="scroll list"><table className="people"><thead><tr><th><input type="checkbox" aria-label="모두 선택" title="모두 선택" disabled={!config.nurses.length} checked={picked.length > 0 && picked.length === config.nurses.length}
+            ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th><th>그룹</th><th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
             {config.nurses.map((n, i) => {
               const set = (fn: (n: Nurse) => void) => edit((c) => fn(c.nurses[i]));
               return <tr key={n.id} className={`${n.id === sel ? 'sel' : ''}${i > 0 && config.nurses[i - 1].group !== n.group ? ' first' : ''}`} onClick={() => setSel(n.id)} onFocus={() => setSel(n.id)}>
+                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${n.name} 선택`} checked={marked.has(n.id)} onChange={(e) => mark(n.id, e.target.checked)} /></td>
                 <td className="order"><button type="button" aria-label={`${n.name} 위로`} disabled={i === 0} onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button><button type="button" aria-label={`${n.name} 아래로`} disabled={i === config.nurses.length - 1} onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button></td>
                 <td><input aria-label="그룹" className="short" value={n.group} onChange={(e) => set((x) => { x.group = e.target.value; })} /></td>
                 <td><input aria-label="직책" value={n.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></td>
@@ -44,7 +63,7 @@ export function NurseTab({ store }: { store: Store }) {
             })}
           </tbody></table></div>
         </Section>
-        {nurse ? <Detail key={nurse.id} store={store} nurse={nurse} idx={idx} /> : <Section title="상세"><p className="hint">왼쪽에서 근무자를 선택하세요.</p></Section>}
+        {nurse ? <Detail key={nurse.id} store={store} nurse={nurse} idx={idx} /> : <Section title="상세"><p className="hint">목록에서 근무자를 선택하세요.</p></Section>}
       </div>}
     </>
   );
@@ -76,10 +95,7 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
 
   return (
     <Section title={`${n.name} 상세`} actions={<button type="button" className="quiet danger" onClick={() => {
-      if (confirm(`${n.name} 근무자를 삭제할까요? 기피·동반 쌍에서도 빠집니다.`)) edit((c) => {
-        c.nurses.splice(idx, 1); delete c.carry[n.id];
-        c.mentors = c.mentors.filter((m) => m.junior !== n.id && m.senior !== n.id); c.avoids = c.avoids.filter((m) => m.a !== n.id && m.b !== n.id);
-      });
+      if (confirm(`${n.name} 근무자를 삭제할까요? 기피·동반 쌍에서도 빠집니다.`)) edit((c) => removeNurses(c, new Set([n.id])));
     }}>근무자 삭제</button>}>
       <h3>희망 오프·휴가</h3>
       <div className="set">
