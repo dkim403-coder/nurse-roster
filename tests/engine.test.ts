@@ -14,12 +14,17 @@ import { on, tiny } from './helpers.ts';
 /** 모든 종류의 제약이 Hard/Soft로 섞여 걸린 작은 3교대 설정 */
 function messy(seed: number): Config {
   const r = mulberry(seed), hs = () => (r() < 0.5 ? 'hard' as const : 'soft' as const);
-  const c = tiny(Array.from({ length: 9 }, (_, i) => ({ sector: 1 + (i % 3), exceptions: i % 3 === 2 ? [2, 1] : [], charge: i < 3 })), 12, 3);
+  const c = tiny(Array.from({ length: 9 }, (_, i) => ({ sector: 1 + (i % 3), exceptions: i % 3 === 2 ? [2, 1] : [], charge: i < 3 ? 'yes' as const : i === 3 || i === 7 ? 'train' as const : 'no' as const })), 12, 3);
+  c.settings.chargeSeat = seed % 2 ? 'separate' : 'shared';
+  c.nurses[7].trainFrom = '2026-12-18';
+  c.nurses[8].preceptor = { id: 'n2', from: '2026-12-16', to: '2026-12-22', mode: hs() };
   const k = c.settings.constraints;
   for (const x of Object.values(k.rules)) x.mode = hs();
   k.rules.pattern.mode = 'soft';
   Object.assign(k, { maxConsecDuty: { D: 2, E: 2, N: 2 }, maxConsecTotal: 3, nightOffDays: 2, minRestHours: 26 });
   for (const d of c.settings.duties) c.settings.needs[d.id] = sameNeeds(need(2, 3, [1, 1, 0]));
+  for (const x of Object.values(c.settings.needs.D)) x.charge = seed % 4 === 1 ? 2 : 1;
+  for (const x of Object.values(c.settings.needs.N)) x.charge = seed % 3 === 0 ? 0 : 1;
   c.settings.needs.E.weekend = need(0, 3, [0, 1, 1]);
   c.nurses[0].weekly = [{ code: 'OFF', op: 'exact', count: 2, mode: hs() }, { code: 'N', op: 'max', count: 1, mode: 'soft' }];
   c.nurses[1].partTimeMax = 3;
@@ -33,7 +38,7 @@ function messy(seed: number): Config {
 describe('검사기와 엔진의 점수 일치', () => {
   it('무작위 근무표에서 검사기 = 휴리스틱 평가기 = MILP 목적함수', async () => {
     const h = await loadHighs();
-    for (let seed = 1; seed <= 12; seed++) {
+    for (let seed = 1; seed <= 40; seed++) {
       const c = messy(seed), r = mulberry(seed + 100);
       const locks: Roster = Object.fromEntries(c.nurses.map((n) => [n.id, Array.from({ length: 12 }, () => ({ c: ['OFF', 'OFF', 'D', 'E', 'N'][Math.floor(r() * 5)], lock: true }))]));
       const p = compile(c, { locks });
@@ -89,15 +94,38 @@ describe('생성', () => {
     expect(out.roster.n09[6]).toEqual({ c: 'OFF', lock: true });
   }, 40000);
 
+  it.each(['separate', 'shared'] as const)('차지 트레이닝과 프리셉터 기간이 있는 표를 만든다 (%s)', async (seat) => {
+    const cfg = sampleConfig();
+    cfg.settings.chargeSeat = seat;
+    if (seat === 'separate') for (const d of ['D', 'N']) for (const x of Object.values(cfg.settings.needs[d])) x.sectors = [1, 2, 2];
+    const train = cfg.nurses[7], junior = cfg.nurses[10];
+    train.charge = 'train';
+    junior.preceptor = { id: 'n04', from: '2026-12-20', to: '2027-01-05', mode: 'hard' };
+    cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 10 };
+    const p = compile(cfg), out = await generate({ cfg, seed: 4 }, solver);
+    expect(out.ok).toBe(true);
+    expect(check(p, out.roster).hard).toBe(0);
+    for (let t = 0; t < p.T; t++) {
+      const i = p.days[t] >= '2026-12-20' && p.days[t] <= '2027-01-05';
+      if (i) { expect(out.roster.n11[t].c).toBe(out.roster.n04[t].c); expect(out.roster.n11[t].s).toBeUndefined(); }
+      for (const d of ['D', 'N']) {
+        const who = cfg.nurses.filter((n) => out.roster[n.id]?.[t].c === d), role = (r: string) => who.filter((n) => out.roster[n.id][t].r === r);
+        const top = who.find((n) => n.charge === 'yes')!;
+        if (who.includes(train)) { expect(role('T')).toEqual([train]); expect(role('S')).toEqual([top]); expect(role('C')).toEqual([]); if (seat === 'separate') expect(out.roster[top.id][t].s).toBe(1); }
+        else expect(role('C')).toEqual([top]);
+      }
+    }
+  }, 40000);
+
   it('해가 없으면 증명하고 걸리는 날짜와 근무자를 알려준다', async () => {
-    const cfg = on(tiny([{ charge: true, entries: { '2026-12-15': { code: 'OFF', wish: true } } }, {}, {}], 3), 'charge');
+    const cfg = on(tiny([{ charge: 'yes', entries: { '2026-12-15': { code: 'OFF', wish: true } } }, {}, {}], 3), 'charge');
     cfg.settings.needs.D = sameNeeds(need(1, 1, [0, 0, 0]));
     cfg.settings.engine = { kind: 'milp', candidates: 1, timeLimit: 5 };
     const out = await generate({ cfg, seed: 1 }, solver);
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.proved).toBe(true);
-    expect(out.issues.join()).toContain('12/15(화) 데이: 근무할 수 있는 차지가 없습니다. 이날 쉬는 사람: 근무자0');
+    expect(out.issues.join()).toContain('12/15(화) 데이: 근무할 수 있는 차지 0명 < 필요 1명. 이날 쉬는 사람: 근무자0');
     expect(out.violations).toHaveLength(1);
     expect(out.violations[0].dates).toEqual(['2026-12-15']);
   }, 40000);

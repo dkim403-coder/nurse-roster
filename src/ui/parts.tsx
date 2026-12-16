@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { DOW, addDays, dow, range } from '../core/dates.ts';
-import type { Mode } from '../core/types.ts';
+import type { ChargeLevel, Mode } from '../core/types.ts';
 
 export function Num({ value, onChange, min = 0, max = 999, step = 1, empty, label, bad }: {
   value: number | null; onChange: (v: number | null) => void; min?: number; max?: number; step?: number;
@@ -20,6 +20,8 @@ export function Num({ value, onChange, min = 0, max = 999, step = 1, empty, labe
       onBlur={() => setText(null)} />
   );
 }
+
+export const CHARGE: Record<ChargeLevel, string> = { no: '불가', train: '트레이닝', yes: '가능' };
 
 const MODE: Record<Mode, string> = { hard: 'Hard', soft: 'Soft', off: '끔' };
 const MODE_TIP: Record<Mode, string> = { hard: '절대: 어기면 결과로 인정하지 않음', soft: '최대한: 어기면 벌점', off: '이 제약을 쓰지 않음' };

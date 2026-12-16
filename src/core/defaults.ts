@@ -29,6 +29,7 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     sectorCover: { mode: 'soft', weight: 1 },
     sectorException: { mode: 'soft', weight: 8 },
     charge: { mode: 'hard', weight: 60 },
+    trainee: { mode: 'soft', weight: 10 },
     maxConsecDuty: { mode: 'hard', weight: 30 },
     maxConsecTotal: { mode: 'hard', weight: 40 },
     transition: { mode: 'hard', weight: 50 },
@@ -52,23 +53,23 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
   wishOffCap: 4,
 });
 
-export const need = (min: number, max: number, sectors: number[]): StaffNeed => ({ min, max, sectors });
+export const need = (min: number, max: number, sectors: number[]): StaffNeed => ({ min, max, charge: 1, sectors });
 export const sameNeeds = (n: StaffNeed): Record<DayType, StaffNeed> => ({
   weekday: structuredClone(n), weekend: structuredClone(n), holiday: structuredClone(n),
 });
 
 export const newNurse = (p: Partial<Nurse> = {}): Nurse => ({
   id: crypto.randomUUID(), group: 'A팀', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
-  charge: false, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
+  charge: 'no', trainFrom: '', trainTo: '', preceptor: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
   partTimeMax: null, minDays: null, maxDays: null, weekly: [], fairExclude: false, remark: '', ...p,
 });
 
 export const defaultSettings = (mode: 2 | 3): Settings => ({
   dept: '', start: '2026-12-16', end: '2027-01-15', shiftMode: mode, duties: baseDuties(mode), weekStart: 1,
-  refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'],
+  refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'], chargeSeat: 'shared',
   needs: Object.fromEntries(baseDuties(mode).map((d) => [d.id, sameNeeds(need(5, 7, [1, 2, 2]))])),
   leaveTypes: defaultLeaves(), constraints: defaultConstraints(mode), holidayOverrides: {}, memos: {},
-  pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26' },
+  pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26', showRoles: false },
   engine: { kind: 'auto', candidates: 3, timeLimit: 20 },
 });
 
@@ -80,7 +81,7 @@ export function starterConfig(): Config {
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = { D: sameNeeds(need(1, 1, [1])), N: sameNeeds(need(1, 1, [1])) };
   const nurses = ['한가온', '서다온', '윤새벽', '남도담', '오라온'].map((name, i) =>
-    newNurse({ id: `n${i + 1}`, name, title: i === 0 ? '책임간호사' : '간호사', charge: true, maxDays: 14 }));
+    newNurse({ id: `n${i + 1}`, name, title: i === 0 ? '책임간호사' : '간호사', charge: 'yes', maxDays: 14 }));
   nurses[1].entries['2026-12-25'] = { code: 'OFF', wish: true };
   nurses[2].entries['2027-01-07'] = { code: 'annual', wish: true };
   return { settings: s, nurses, mentors: [], avoids: [], carry: {} };
@@ -110,7 +111,7 @@ export function sampleConfig(): Config {
     return newNurse({
       id: `n${String(i + 1).padStart(2, '0')}`, group: team, title, name, sector,
       exceptions: sector === 3 && pos < 12 ? [2] : sector === 2 && pos === 5 ? [1] : [],
-      charge: i > 0 && pos < 6, minDays: i === 0 ? null : 11, maxDays: i === 0 ? null : 16, remark: '해당없음',
+      charge: i > 0 && pos < 6 ? 'yes' : 'no', minDays: i === 0 ? null : 11, maxDays: i === 0 ? null : 16, remark: '해당없음',
     });
   });
   const at = (i: number) => nurses[i - 1];
@@ -122,7 +123,7 @@ export function sampleConfig(): Config {
   at(1).minDays = 20;
   at(1).remark = '3월 9일';
   at(14).allowed = ['N']; at(14).minDays = 10; at(14).maxDays = 15;
-  at(30).title = '간호사'; at(30).charge = false;
+  at(30).title = '간호사'; at(30).charge = 'no';
   at(27).partTimeMax = 8; at(27).minDays = null; at(27).maxDays = null;
   at(29).longLeaves = [{ type: 'maternity', start: '2026-11-23', end: '2027-02-20' }];
   at(30).longLeaves = [

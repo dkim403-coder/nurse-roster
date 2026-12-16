@@ -5,9 +5,9 @@ import { HARD } from './sectors.ts';
 import type { ItemWeightKey, Roster, RuleKey, Violation } from './types.ts';
 import { OFF } from './types.ts';
 
-export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty', string> = {
+export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty' | 'role' | 'preceptor', string> = {
   staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
-  charge: '차지 배치', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
+  charge: '차지 인원', trainee: '차지 트레이닝 겹침', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
   minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
   fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
   mentor: '동반 지정', avoid: '기피 쌍', wish: '희망 오프·휴가', weekly: '주간 갯수',
@@ -124,19 +124,26 @@ export function dayCost(p: Problem, t: number, state: (n: number) => number, sin
     cost += count * (mode === 'hard' ? HARD : w);
     sink?.(rule, mode === 'hard', w, count, ns, [t], msg);
   };
-  const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1);
-  for (let n = 0; n < p.nurses.length; n++) { const s = state(n); cnt[s]++; if (p.nurses[n].charge) ch[s]++; }
+  const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1), tr = new Int16Array(p.S + 1);
+  for (let n = 0; n < p.nurses.length; n++) { if (p.shadow[n][t]) continue; const s = state(n); cnt[s]++; if (p.capable[n][t]) ch[s]++; else if (p.train[n][t]) tr[s]++; }
   for (let s = 1; s <= p.S; s++) {
     const need = p.need[t][s];
     if (!need) continue;
     const name = p.cfg.settings.duties[s - 1].short, k = cnt[s];
     hit('staffing', R.staffing.mode, R.staffing.weight, need.min - k, [], () => `${name} ${k}명 (최소 ${need.min}명)`);
     hit('staffing', R.staffing.mode, R.staffing.weight, k - need.max, [], () => `${name} ${k}명 (최대 ${need.max}명)`);
-    if ((k > 0 || need.min > 0) && !ch[s]) hit('charge', R.charge.mode, R.charge.weight, 1, [], () => `${name} 차지 가능자 없음`);
+    if (k > 0 || need.min > 0) hit('charge', R.charge.mode, R.charge.weight, need.charge - ch[s], [], () => `${name} 차지 가능자 ${ch[s]}명 (필요 ${need.charge}명)`);
+    if (need.charge) hit('trainee', R.trainee.mode, R.trainee.weight, tr[s] - 1, [], () => `${name} 차지 트레이닝 ${tr[s]}명 (1명까지)`);
   }
   for (const m of p.mentors) {
     const s = state(m.a);
     if (s && state(m.b) !== s) hit('mentor', m.hard ? 'hard' : 'soft', c.weights.mentor, 1, [m.a, m.b], () => '신규와 선임이 같은 듀티가 아님');
+  }
+  for (const f of p.follows) {
+    const d = f.days[t];
+    if (!d) continue;
+    const a = state(f.a), b = state(f.b);
+    if (a !== b && (a || d === 'same')) hit('preceptor', f.hard ? 'hard' : 'soft', c.weights.mentor, 1, [f.a, f.b], () => '프리셉터와 근무가 다름');
   }
   for (const m of p.avoids) {
     const s = state(m.a);
@@ -207,9 +214,20 @@ export function check(p: Problem, roster: Roster): Report {
       if (!need) continue;
       const got = Array<number>(p.K + 1).fill(0);
       const short = s.duties[k - 1].short;
-      rows.forEach(({ r }, n) => {
-        if (r[C + t] !== k) return;
-        const sec = cells[n][t].s ?? 0;
+      const who = p.nurses.map((_, n) => n).filter((n) => rows[n].r[C + t] === k && !p.shadow[n][t]);
+      const roleOf = (n: number) => (need.charge ? cells[n][t].r : undefined);
+      const trainee = who.some((n) => roleOf(n) === 'T');
+      if (need.charge) {
+        const bad = who.filter((n) => (roleOf(n) === 'C' && !p.capable[n][t]) || (roleOf(n) === 'T' && !p.train[n][t]));
+        if (bad.length) sink('role', true, 0, bad.length, bad, [t], () => `${short} 차지를 볼 수 없는 사람이 차지 자리에 있음`);
+        if (trainee && !who.some((n) => roleOf(n) === 'S' && p.capable[n][t])) sink('role', true, 0, 1, who.filter((n) => roleOf(n) === 'T'), [t], () => `${short} 트레이닝 중인 사람이 단독으로 차지`);
+        const seats = who.filter((n) => roleOf(n) === 'C' || roleOf(n) === 'T').length, want = Math.min(need.charge, who.filter((n) => p.capable[n][t]).length);
+        if (R.charge.mode !== 'off' && seats !== want) sink('role', true, 0, Math.abs(want - seats), [], [t], () => `${short} 차지 자리 ${seats}명 (${want}명이어야 함)`);
+      }
+      for (const n of who) {
+        const sec = cells[n][t].s ?? 0, role = roleOf(n);
+        if (p.separate && (role === 'C' || role === 'T')) continue; // 차지 자리는 섹터가 없다
+        if (p.separate && trainee && role === 'S' && sec === 1) { got[1]++; continue; }
         const kind = sec ? sectorKind(p.nurses[n], sec) : null;
         if (sec <= p.K) got[sec]++;
         if (!kind || sec > p.K) sink('sectorBan', true, 0, 1, [n], [t], () => (sec ? `${short} 근무에 배치할 수 없는 섹터 ${sec}` : `${short} 근무의 섹터가 비어 있음`));
@@ -217,7 +235,7 @@ export function check(p: Problem, roster: Roster): Report {
           const key = kind.kind === 'cover' ? 'sectorCover' as const : 'sectorException' as const, rule = R[key];
           if (rule.mode !== 'off') sink(key, rule.mode === 'hard', rule.weight * kind.rank, 1, [n], [t], () => `${short} 근무 중 본래 섹터 ${p.nurses[n].sector} → 섹터 ${sec}`);
         }
-      });
+      }
       if (R.sectorNeed.mode !== 'off') for (let x = 1; x <= p.K; x++) {
         const want = need.sectors[x - 1] ?? 0;
         if (got[x] < want) sink('sectorNeed', R.sectorNeed.mode === 'hard', R.sectorNeed.weight, want - got[x], [], [t], () => `${short} ${s.sectors[x - 1]} ${got[x]}명 (필요 ${want}명)`);

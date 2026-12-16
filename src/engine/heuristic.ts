@@ -3,7 +3,8 @@ import type { Problem } from '../core/problem.ts';
 import { C } from '../core/problem.ts';
 import { assignSectors, sectorCosts } from '../core/sectors.ts';
 import type { Grid, Rng } from './common.ts';
-import { shortCost } from './common.ts';
+import { pickRoles } from '../core/roles.ts';
+import { sectorNeed, shortCost } from './common.ts';
 
 /** 부분 비용을 들고 있다가 바뀐 행·날짜만 다시 계산하는 평가기 */
 export class Evaluator {
@@ -49,13 +50,19 @@ export class Evaluator {
       const need = p.need[t][k];
       if (!need) continue;
       const count = new Uint8Array(this.costs.length);
-      for (let n = 0; n < x.length; n++) if (x[n][i] === k) count[this.prof[n][t]]++;
-      const key = `${p.types[t]}${k}:${count.join()}`;
+      for (let n = 0; n < x.length; n++) if (x[n][i] === k && !p.shadow[n][t]) count[this.prof[n][t]]++;
+      let training = false;
+      if (p.separate && need.charge) {
+        const r = pickRoles(p, t, k, (n) => x[n][i] === k);
+        for (const n of r.seats) count[this.prof[n][t]]--;
+        if (r.trainee >= 0) { training = true; count[this.prof[r.trainee][t]]--; count[this.prof[r.mentor][t]]--; }
+      }
+      const key = `${p.types[t]}${k}${training}:${count.join()}`;
       let v = this.cache.get(key);
       if (v === undefined) {
         const rows: number[][] = [];
         count.forEach((c, g) => { for (let j = 0; j < c; j++) rows.push(this.costs[g]); });
-        v = assignSectors(rows, need.sectors.slice(0, p.K), this.short).cost;
+        v = assignSectors(rows, sectorNeed(p, t, k, training), this.short).cost;
         if (this.cache.size > 200000) this.cache.clear();
         this.cache.set(key, v);
       }
@@ -77,13 +84,17 @@ function initial(p: Problem, rng: Rng): Grid {
   for (let t = 0; t < p.T; t++) for (let k = p.S; k >= 1; k--) {
     const need = p.need[t][k];
     if (!need) continue;
-    let have = x.filter((r) => r[C + t] === k).length;
-    const cand = p.nurses.map((_, n) => n).filter((n) => p.fixed[n][t] === -1 && !x[n][C + t] && p.allowed[n][k]).map((n) => {
+    let have = x.filter((r, n) => r[C + t] === k && !p.shadow[n][t]).length;
+    const cand = p.nurses.map((_, n) => n).filter((n) => p.fixed[n][t] === -1 && !p.shadow[n][t] && !x[n][C + t] && p.allowed[n][k]).map((n) => {
       const a = rowCost(p, n, x[n], off[n]); x[n][C + t] = k;
       const b = rowCost(p, n, x[n], off[n]); x[n][C + t] = 0;
       return { n, v: b - a + load[n] * 8 + rng() * 5 };
     }).sort((a, b) => a.v - b.v);
     for (const { n } of cand) { if (have >= need.min) break; x[n][C + t] = k; load[n]++; have++; }
+  }
+  for (const f of p.follows) for (let t = 0; t < p.T; t++) {
+    const s = x[f.b][C + t];
+    if (f.days[t] && p.fixed[f.a][t] === -1 && p.allowed[f.a][s]) x[f.a][C + t] = s;
   }
   return x;
 }
@@ -135,6 +146,9 @@ export function anneal(p: Problem, o: SaOptions): { x: Grid; cost: number } {
         if (a !== b && free(n, d, b) && free(m, d, a)) { put(n, d, b); put(m, d, a); }
       }
     }
+    // 프리셉터의 근무가 바뀌면 프리셉티도 같이 바꾼다
+    if (p.follows.length) for (let i = 0, m = cn.length; i < m; i++) for (const f of p.follows)
+      if (f.b === cn[i] && f.days[ct[i]] && free(f.a, ct[i], cs[i]) && !cn.some((a, j) => a === f.a && ct[j] === ct[i])) put(f.a, ct[i], cs[i]);
     if (!cn.length) continue;
 
     oldRow.clear(); oldDay.clear();

@@ -4,10 +4,10 @@ import { addDays, isDate, md, range } from '../core/dates.ts';
 import { dayType, holidayName } from '../core/holidays.ts';
 import { isExcluded } from '../core/problem.ts';
 import { cellLabel } from '../core/summary.ts';
-import type { Config, DayEntry, Nurse, WeeklyTarget } from '../core/types.ts';
+import type { ChargeLevel, Config, DayEntry, Nurse, WeeklyTarget } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
 import { BulkDialog } from './BulkDialog.tsx';
-import { Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
+import { CHARGE, Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
 
 const HS = ['hard', 'soft'] as const;
@@ -18,6 +18,7 @@ function removeNurses(c: Config, ids: Set<string>) {
   for (const id of ids) delete c.carry[id];
   c.mentors = c.mentors.filter((m) => !ids.has(m.junior) && !ids.has(m.senior));
   c.avoids = c.avoids.filter((m) => !ids.has(m.a) && !ids.has(m.b));
+  for (const n of c.nurses) if (n.preceptor && ids.has(n.preceptor.id)) n.preceptor.id = '';
 }
 
 export function NurseTab({ store }: { store: Store }) {
@@ -59,8 +60,8 @@ export function NurseTab({ store }: { store: Store }) {
                 <td><input aria-label="직책" value={n.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></td>
                 <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
                 <td><select aria-label="본래 섹터" value={n.sector} onChange={(e) => set((x) => { x.sector = +e.target.value; x.exceptions = x.exceptions.filter((k) => k < x.sector); })}>{s.sectors.map((_, k) => <option key={k} value={k + 1}>{k + 1}</option>)}</select></td>
-                <td><input type="checkbox" aria-label={`${n.name} 차지 가능`} checked={n.charge} onChange={(e) => set((x) => { x.charge = e.target.checked; })} /></td>
-                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : ''].filter(Boolean).join(', ')}</td>
+                <td><select aria-label={`${n.name} 차지`} value={n.charge} onChange={(e) => set((x) => { x.charge = e.target.value as ChargeLevel; })}>{Object.entries(CHARGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : '', n.preceptor ? '프리셉터 기간' : ''].filter(Boolean).join(', ')}</td>
               </tr>;
             })}
           </tbody></table></div>
@@ -85,6 +86,9 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
   const upper = s.sectors.map((_, i) => i + 1).filter((k) => k < n.sector);
   const person = (value: string, onChange: (id: string) => void, label: string) =>
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>;
+
+  const period = (a: string, b: string, label: string, onChange: (a: string, b: string) => void) => <>
+    <input type="date" aria-label={`${label} 시작일`} value={a} onChange={(e) => onChange(e.target.value, b)} /> ~ <input type="date" aria-label={`${label} 종료일`} value={b} onChange={(e) => onChange(a, e.target.value)} /></>;
 
   const pick = (d: string) => {
     const cur = n.entries[d];
@@ -131,6 +135,22 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
           {l.end < l.start && <span className="error">종료일이 시작일보다 빠릅니다.</span>}
         </div>)}
         <button type="button" onClick={() => set((x) => { x.longLeaves.push({ type: s.leaveTypes[0]?.id ?? OFF, start: s.start, end: s.end }); })}>기간 추가</button>
+      </div>
+
+      <h3>차지와 교육</h3>
+      <div className="stack">
+        <div className="set"><span className="cap">차지</span>
+          <span className="seg" role="group" aria-label="차지">{(Object.keys(CHARGE) as ChargeLevel[]).map((k) => <button type="button" key={k} className={n.charge === k ? 'on' : ''} aria-pressed={n.charge === k} onClick={() => set((x) => { x.charge = k; })}>{CHARGE[k]}</button>)}</span>
+          {n.charge === 'train' && <>트레이닝 기간 {period(n.trainFrom, n.trainTo, '트레이닝', (a, b) => set((x) => { x.trainFrom = a; x.trainTo = b; }))}</>}
+        </div>
+        {n.charge === 'train' && <p className="hint">이 기간에는 차지 가능자와 함께 차지 자리에 섭니다. 원래 차지는 서브차지(섹터 1)가 되고, 혼자 차지를 보지는 않습니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
+        <div className="set"><Check checked={!!n.preceptor} onChange={(b) => set((x) => { x.preceptor = b ? { id: '', from: '', to: '', mode: 'hard' } : null; })}>프리셉터 기간</Check>
+          {n.preceptor && <>
+            <select aria-label="프리셉터" value={n.preceptor.id} onChange={(e) => set((x) => { x.preceptor!.id = e.target.value; })}><option value="">프리셉터 선택</option>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            {period(n.preceptor.from, n.preceptor.to, '프리셉터 기간', (a, b) => set((x) => { x.preceptor!.from = a; x.preceptor!.to = b; }))}
+            <ModePick label="프리셉터 동행 방식" value={n.preceptor.mode} options={HS} onChange={(m) => set((x) => { x.preceptor!.mode = m; })} /></>}
+        </div>
+        {n.preceptor && <p className="hint">이 기간에는 근무표와 근무시간에는 나오지만 듀티 인원, 섹터, 차지에는 세지 않습니다. 프리셉터와 같은 날 같은 듀티로 근무하고, 본인 휴가나 희망 오프가 있는 날만 쉽니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
       </div>
 
       <h3>듀티와 섹터</h3>

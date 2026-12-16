@@ -1,6 +1,7 @@
 import { defaultSettings, need, newNurse, sameNeeds } from '../src/core/defaults.ts';
 import { addDays, range } from '../src/core/dates.ts';
 import { check } from '../src/core/evaluate.ts';
+import { ensureRoles } from '../src/core/roles.ts';
 import { compile } from '../src/core/problem.ts';
 import type { Config, Nurse, Roster, RuleKey } from '../src/core/types.ts';
 import { RULE_KEYS } from '../src/core/types.ts';
@@ -18,11 +19,11 @@ export const on = (c: Config, k: RuleKey, mode: 'hard' | 'soft' = 'hard') => { c
 /** 'D N . 년' 같은 줄을 근무표로. '.'은 OFF */
 export function sheet(c: Config, ...rows: string[]): Roster {
   return Object.fromEntries(rows.map((r, i) => [c.nurses[i].id, r.split(' ').map((x) => {
-    const [code, s] = x.split('/');
-    return code === '.' ? { c: 'OFF' } : { c: code, s: s ? +s : c.nurses[i].sector };
+    const [code, s, r] = x.split('/');
+    return code === '.' ? { c: 'OFF' } : { c: code, s: s === '0' ? undefined : s ? +s : c.nurses[i].sector, ...(r ? { r: r as 'C' } : {}) };
   })]));
 }
-export const run = (c: Config, ...rows: string[]) => check(compile(c), sheet(c, ...rows));
+export const run = (c: Config, ...rows: string[]) => { const p = compile(c), s = sheet(c, ...rows); return check(p, rows.some((r) => r.includes('/')) ? s : ensureRoles(p, s)); };
 export const days = (c: Config) => range(c.settings.start, c.settings.end);
 /** rule → 위반 횟수 */
 export const counts = (c: Config, ...rows: string[]) => {

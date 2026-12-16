@@ -37,8 +37,42 @@ describe('인원·섹터', () => {
 
 describe('역할·쌍', () => {
   it('듀티마다 차지 최소 1명', () => {
-    const c = on(tiny([{ charge: true }, {}], 2), 'charge');
+    const c = on(tiny([{ charge: 'yes' }, {}], 2), 'charge');
     expect(counts(c, 'D D', 'D N')).toEqual({ charge: 1 });
+  });
+  it('듀티별로 필요한 차지 인원을 정하고 0이면 두지 않는다', () => {
+    const c = on(tiny([{ charge: 'yes' }, { charge: 'yes' }], 1), 'charge');
+    c.settings.needs.D = sameNeeds({ ...need(0, 9, [0, 0, 0]), charge: 2 });
+    c.settings.needs.N = sameNeeds({ ...need(0, 9, [0, 0, 0]), charge: 0 });
+    expect(counts(c, 'D/1/C', 'D/1/C')).toEqual({});
+    expect(counts(c, 'D/1/C', 'N')).toEqual({ charge: 1 });
+  });
+  it('트레이닝 중이면 혼자 차지를 볼 수 없다', () => {
+    const c = on(tiny([{ charge: 'yes' }, { charge: 'train' }, { charge: 'train', trainTo: '2026-12-13' }], 1), 'charge');
+    expect(counts(c, 'D/1/S', 'D/1/T', '.')).toEqual({});
+    expect(counts(c, '.', 'D/1/T', '.')).toMatchObject({ charge: 1, role: 2 });
+    expect(counts(c, 'D/1/S', '.', 'D/1/T')).toMatchObject({ role: 1 }); // 기간이 지난 사람
+  });
+  it('한 듀티에 트레이닝은 1명까지', () => {
+    const c = on(tiny([{ charge: 'yes' }, { charge: 'train' }, { charge: 'train' }], 1), 'trainee', 'soft');
+    expect(counts(c, 'D/1/S', 'D/1/T', 'D')).toEqual({ trainee: 1 });
+  });
+  it('별도 차지 자리는 섹터 인원에 세지 않고, 서브차지는 섹터 1을 채운다', () => {
+    const c = on(tiny([{ charge: 'yes', sector: 2 }, { charge: 'train', sector: 2 }, { sector: 2 }], 1), 'sectorNeed');
+    c.settings.chargeSeat = 'separate';
+    c.settings.needs.D = sameNeeds(need(0, 9, [1, 1, 0]));
+    expect(counts(c, 'D/0/S', 'D/0/T', 'D/2')).toMatchObject({ sectorBan: 1 });
+    expect(counts(c, 'D/1/S', 'D/0/T', 'D/2')).toEqual({});
+    expect(counts(c, 'D/0/C', '.', 'D/2')).toEqual({ sectorNeed: 1 });
+  });
+  it('프리셉터 기간에는 인원에 세지 않고 프리셉터와 같은 근무를 한다', () => {
+    const c = on(tiny([{ charge: 'yes' }, { charge: 'yes', preceptor: { id: 'n0', from: '2026-12-14', to: '2026-12-15', mode: 'hard' } }], 3), 'staffing');
+    c.settings.needs.D = sameNeeds(need(0, 1, [0, 0, 0]));
+    expect(counts(c, 'D N .', 'D N D')).toEqual({});
+    expect(counts(c, 'D . D', 'N D D')).toEqual({ preceptor: 2, staffing: 1 });
+    expect(counts(c, 'D . .', '. . .')).toEqual({ preceptor: 1 });
+    c.nurses[1].entries['2026-12-14'] = { code: 'annual', wish: false };
+    expect(counts(c, 'D . .', 'annual . .')).toEqual({});
   });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);

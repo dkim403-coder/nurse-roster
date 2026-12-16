@@ -3,6 +3,7 @@ import { DOW, dow, md, range } from '../core/dates.ts';
 import { check, describe } from '../core/evaluate.ts';
 import { holidayName } from '../core/holidays.ts';
 import { inputErrors } from '../core/precheck.ts';
+import { markRoles } from '../core/roles.ts';
 import { compile, sectorKind } from '../core/problem.ts';
 import { cellLabel, summarize } from '../core/summary.ts';
 import type { Cell, Config, Result, Violation } from '../core/types.ts';
@@ -112,20 +113,26 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
     if (duty && !duty.custom) c.s = old.s ?? nurse.sector;
     if (old.lock) c.lock = true;
     r[sel.n][sel.t] = c;
+    // 바뀐 근무조의 차지 자리를 다시 정한다
+    const q = compile(cfg, { locks: r });
+    for (const k of new Set([p.dutyIds.indexOf(old.c) + 1, p.dutyIds.indexOf(code) + 1])) if (k && q.need[sel.t][k]?.charge) markRoles(q, sel.t, k, (n) => r[p.nurses[n].id][sel.t]);
   }); };
   const lockAll = (filter: (n: string, t: number) => boolean, on: boolean) => write((r) => {
     for (const n of p.nurses) r[n.id].forEach((c, t) => { if (c.c && filter(n.id, t)) { if (on) c.lock = true; else delete c.lock; } });
   });
-  const resector = (t: number) => write((r) => {
-    const locks = Object.fromEntries(p.nurses.map((n) => [n.id, r[n.id].map((c) => (c.s && c.lock ? c : { c: c.c }))]));
+  /** 그날 차지와 섹터를 다시 정한다. first를 주면 그 사람이 차지를 맡는다. */
+  const resector = (t: number, first?: string) => write((r) => {
+    const locks = Object.fromEntries(p.nurses.map((n) => [n.id, r[n.id].map((c, i): Cell => (n.id === first && i === t ? { c: c.c, r: 'C', lock: true } : c.lock && (first === undefined || c.c !== r[first][t].c || !c.r) ? c : { c: c.c }))]));
     const q = compile(cfg, { locks }), x = p.nurses.map((n) => Int8Array.from([...Array<number>(7).fill(0), ...r[n.id].map((c) => p.dutyIds.indexOf(c.c) + 1)]));
     const out = toRoster(q, x);
-    for (const n of p.nurses) if (out[n.id][t].s) r[n.id][t].s = out[n.id][t].s;
+    for (const n of p.nurses) { const c = r[n.id][t], o = out[n.id][t]; delete c.s; delete c.r; if (o.s) c.s = o.s; if (o.r) c.r = o.r; }
   });
 
   const selNurse = sel && p.nurses[p.index.get(sel.n) ?? -1];
   const cell = selNurse ? row(sel!.n)[sel!.t] : null;
-  const selDuty = cell && s.duties.find((d) => d.id === cell.c && !d.custom);
+  const selShadow = !!sel && !!selNurse && p.shadow[p.index.get(sel.n)!][sel.t];
+  const seat = !!cell && p.separate && (cell.r === 'C' || cell.r === 'T');
+  const selDuty = cell && !selShadow && !seat && s.duties.find((d) => d.id === cell.c && !d.custom);
 
   const key = (e: React.KeyboardEvent) => {
     if (!sel || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -160,10 +167,13 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           <span className="seg" role="group" aria-label="듀티">{[...s.duties.map((d) => d.id), OFF].map((c) => <button type="button" key={c} className={cell.c === c ? 'on' : ''} aria-pressed={cell.c === c} onClick={() => put(c)}>{cellLabel(c, s)}</button>)}</span>
           <select aria-label="휴가" value={s.leaveTypes.some((l) => l.id === cell.c) ? cell.c : ''} onChange={(e) => e.target.value && put(e.target.value)}><option value="">휴가</option>{s.leaveTypes.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select>
           {selDuty && <span className="seg" role="group" aria-label="섹터">{s.sectors.map((x, i) => { const k = sectorKind(selNurse, i + 1); return <button type="button" key={i} disabled={!k} title={k ? `${x} (${{ home: '본래', cover: '커버', exception: '예외' }[k.kind]})` : `${x} 배치 불가`} className={cell.s === i + 1 ? 'on' : ''} aria-pressed={cell.s === i + 1} onClick={() => write((r) => { r[sel!.n][sel!.t].s = i + 1; })}>{i + 1}</button>; })}</span>}
+          {selShadow && <span className="badge">프리셉터 기간, 인원에 세지 않음</span>}
+          {cell.r && <span className="badge">{ROLE[cell.r]}</span>}
+          {!selShadow && p.capable[p.index.get(sel!.n)!][sel!.t] && cell.r !== 'C' && s.duties.some((d) => d.id === cell.c && !d.custom) && <button type="button" onClick={() => resector(sel!.t, sel!.n)}>차지로 지정</button>}
           <label className="check"><input type="checkbox" checked={!!cell.lock} onChange={(e) => lockAll((n, t) => n === sel!.n && t === sel!.t, e.target.checked)} />고정</label>
           <button type="button" onClick={() => lockAll((n) => n === sel!.n, true)}>이 사람 모두 고정</button>
           <button type="button" onClick={() => lockAll((_, t) => t === sel!.t, true)}>이날 모두 고정</button>
-          <button type="button" onClick={() => resector(sel!.t)}>이날 섹터 다시 배정</button>
+          <button type="button" onClick={() => resector(sel!.t)}>이날 차지·섹터 다시 배정</button>
         </> : <span className="muted">칸을 누르면 수정하거나 고정할 수 있습니다. 화살표로 이동하고 듀티 약자, O(오프), 숫자(섹터), L(고정) 키로 입력합니다.</span>}
       </div>
       <div className="result">
@@ -177,13 +187,13 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
             {p.nurses.map((n, i) => {
               const cells = row(n.id), sum = summarize(cells, s);
               return <tr key={n.id} className={i > 0 && p.nurses[i - 1].group !== n.group ? 'first' : ''}>
-                <th className="who" scope="row" title={`${n.group} ${n.title}`}>{n.name}<small>{n.sector}{n.charge && ' 차지'}</small></th>
+                <th className="who" scope="row" title={`${n.group} ${n.title}`}>{n.name}<small>{n.sector}{n.charge !== 'no' && (n.charge === 'yes' ? ' 차지' : ' 트레이닝')}</small></th>
                 {cells.map((c, t) => {
                   const d = s.duties.find((x) => x.id === c.c), en = n.entries[days[t]], wish = en?.wish && en.code === c.c, mark = marks.get(`${n.id}|${days[t]}`);
                   const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');
                   return <td key={t} className={cls} style={d && !wish ? { background: d.color } : undefined}>
-                    <button type="button" data-k={`${n.id}|${t}`} tabIndex={sel ? (sel.n === n.id && sel.t === t ? 0 : -1) : i === 0 && t === 0 ? 0 : -1} aria-label={`${n.name} ${md(days[t])} ${c.c ? cellLabel(c.c, s) : '빈 칸'}${c.s ? ` 섹터 ${c.s}` : ''}${c.lock ? ' 고정됨' : ''}`} onClick={() => setSel({ n: n.id, t })}>
-                      {c.c ? cellLabel(c.c, s) : '?'}{c.s && d ? <sub>{c.s}</sub> : null}</button></td>;
+                    <button type="button" data-k={`${n.id}|${t}`} tabIndex={sel ? (sel.n === n.id && sel.t === t ? 0 : -1) : i === 0 && t === 0 ? 0 : -1} aria-label={`${n.name} ${md(days[t])} ${c.c ? cellLabel(c.c, s) : '빈 칸'}${c.s ? ` 섹터 ${c.s}` : ''}${c.r ? ` ${ROLE[c.r]}` : ''}${p.shadow[i][t] && d ? ' 프리셉터 기간' : ''}${c.lock ? ' 고정됨' : ''}`} onClick={() => setSel({ n: n.id, t })}>
+                      {c.c ? cellLabel(c.c, s) : '?'}{p.shadow[i][t] && d ? <sub className="role">프</sub> : <>{c.s && d ? <sub>{c.s}</sub> : null}{c.r && d ? <sub className={`role r${c.r}`}>{ROLE[c.r][0]}</sub> : null}</>}</button></td>;
                 })}
                 {s.duties.map((d) => <td className="sum" key={d.id}>{sum.duty[d.id] ?? 0}</td>)}{leaveCols.map((l) => <td className="sum" key={l.id}>{sum.leave[l.id] ?? 0}</td>)}<td className="sum">{sum.off}</td><td className="sum">{sum.hours}</td>
               </tr>;
@@ -193,11 +203,13 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           <tfoot>
             {base.map((d) => {
               const si = p.dutyIds.indexOf(d.id) + 1;
-              const cnt = (t: number, k?: number) => p.nurses.filter((n) => { const c = row(n.id)[t]; return c?.c === d.id && (k === undefined || c.s === k); }).length;
+              const cnt = (t: number, k?: number) => p.nurses.filter((n) => { const c = row(n.id)[t]; return !p.shadow[p.index.get(n.id)!][t] && c?.c === d.id && (k === undefined || c.s === k); }).length;
               const line = (label: string, k?: number) => <tr key={d.id + (k ?? '')} className={k === undefined ? 'first total' : ''}><th className="who" scope="row">{label}</th>
                 {days.map((x, t) => { const nd = p.need[t][si], c = cnt(t, k), lo = k === undefined ? nd?.min ?? 0 : nd?.sectors[k - 1] ?? 0, up = k === undefined ? nd?.max ?? 99 : 99; return <td key={x} className={c < lo || c > up ? 'over' : ''} title={k === undefined ? `${d.short} ${c}명 (최소 ${lo}, 최대 ${up})` : `${d.short} ${s.sectors[k - 1]} ${c}명 (필요 ${lo})`}>{c}</td>; })}
                 <td className="sum" colSpan={s.duties.length + leaveCols.length + 2} /></tr>;
-              return [line(`${d.short} 합계`), ...s.sectors.map((x, i) => line(`${d.short} ${x}`, i + 1))];
+              const seats = s.needs[d.id] && Object.values(s.needs[d.id]).some((x) => x.charge > 0);
+              const chargeLine = <tr key={`${d.id}c`}><th className="who" scope="row">{d.short} 차지</th>{days.map((x, t) => { const c = p.nurses.filter((n) => { const e = row(n.id)[t]; return e?.c === d.id && (e.r === 'C' || e.r === 'T'); }).length, w = p.need[t][si]?.charge ?? 0; return <td key={x} className={c < w ? 'over' : ''} title={`${d.short} 차지 ${c}명 (필요 ${w})`}>{c}</td>; })}<td className="sum" colSpan={s.duties.length + leaveCols.length + 2} /></tr>;
+              return [line(`${d.short} 합계`), seats && chargeLine, ...s.sectors.map((x, i) => line(`${d.short} ${x}`, i + 1))];
             })}
           </tfoot>
         </table></div>
@@ -212,9 +224,10 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           })}
         </aside>
       </div>
-      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 칸의 작은 숫자는 섹터입니다.</p>
+      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 칸의 작은 숫자는 섹터, 차는 차지, 서는 서브차지, 트는 차지 트레이닝, 프는 프리셉터 기간입니다.</p>
       {pdf && <PdfDialog store={store} cfg={cfg} result={result} hard={report.hard} onClose={() => setPdf(false)} />}
     </Section>
   );
 }
+const ROLE = { C: '차지', S: '서브차지', T: '트레이닝 차지' } as const;
 const cellName = (id: string, c: Config) => c.settings.leaveTypes.find((l) => l.id === id)?.name ?? id;

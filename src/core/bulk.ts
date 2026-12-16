@@ -1,5 +1,7 @@
+import type { ChargeLevel } from './types.ts';
+
 /** 붙여넣은 이름 목록(한 줄에 한 명, 엑셀 여러 열 가능)을 근무자 정보로 읽는다. */
-export interface BulkRow { name: string; title?: string; group?: string; sector?: number; charge?: boolean; note?: string }
+export interface BulkRow { name: string; title?: string; group?: string; sector?: number; charge?: ChargeLevel; note?: string }
 
 type Key = 'name' | 'title' | 'group' | 'sector' | 'charge';
 const HEADS: [Key, RegExp][] = [
@@ -7,6 +9,8 @@ const HEADS: [Key, RegExp][] = [
 ];
 const ORDER: Key[] = ['name', 'title', 'group', 'sector', 'charge'];
 const YES = /^(o|○|◯|v|✓|✔|y|yes|예|네|가능|차지|1|true)$/i;
+
+const TRAIN = /^(트레이닝|트|교육중|t|training)$/i;
 
 export function parseBulk(text: string, sectors: string[]): BulkRow[] {
   let rows = text.split(/\r?\n/).map((l) => l.split(/\t|,/).map((c) => c.trim())).filter((r) => r.some(Boolean));
@@ -27,7 +31,7 @@ export function parseBulk(text: string, sectors: string[]): BulkRow[] {
     const out: BulkRow = { name };
     if (get('title')) out.title = get('title');
     if (get('group')) out.group = get('group');
-    if (marksCharge) out.charge = YES.test(get('charge'));
+    if (marksCharge) out.charge = YES.test(get('charge')) ? 'yes' : TRAIN.test(get('charge')) ? 'train' : 'no';
     const s = get('sector');
     if (s) {
       const byName = sectors.findIndex((x) => x.replace(/\s/g, '') === s.replace(/\s/g, '')) + 1;

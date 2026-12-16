@@ -140,22 +140,56 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
       const need = p.need[t][s];
       if (!need) continue;
       const all = new Expr(), ch = new Expr();
-      for (let n = 0; n < N; n++) { all.plus(is(n, C + t, s)); if (p.nurses[n].charge) ch.plus(is(n, C + t, s)); }
+      for (let n = 0; n < N; n++) { if (p.shadow[n][t]) continue; all.plus(is(n, C + t, s)); if (p.capable[n][t]) ch.plus(is(n, C + t, s)); }
       lp.le(new Expr().plus(all), need.max, R.staffing.mode, R.staffing.weight);
       lp.le(new Expr().plus(all, -1), -need.min, R.staffing.mode, R.staffing.weight);
-      if (need.min > 0) lp.le(new Expr().plus(ch, -1), -1, R.charge.mode, R.charge.weight);
-      else lp.le(p.nurses.flatMap((x, n) => (x.charge ? [] : [is(n, C + t, s).plus(ch, -1)])), 0, R.charge.mode, R.charge.weight);
+      if (need.min > 0) lp.le(new Expr().plus(ch, -1), -need.charge, R.charge.mode, R.charge.weight);
+      else if (need.charge) lp.le(p.nurses.map((_, n) => n).filter((n) => !p.shadow[n][t]).map((n) => new Expr().plus(is(n, C + t, s), need.charge).plus(ch, -1)), 0, R.charge.mode, R.charge.weight);
+
+      if (need.charge) {
+        const tr = new Expr();
+        for (const n of p.trainOrder[t]) tr.plus(is(n, C + t, s));
+        lp.le(tr, 1, R.trainee.mode, R.trainee.weight);
+      }
 
       if (R.sectorNeed.mode === 'off') continue;
+      // 차지 자리에 앉아 섹터를 맡지 않는 사람. core/roles.ts의 pickRoles와 같은 규칙이다.
+      const seated = new Map<number, number>(), training = new Expr();
+      if (p.separate && need.charge) {
+        const c = need.charge, above = new Expr(), sum = new Expr(), any = lp.col(0, 1);
+        for (const n of p.seatOrder[t]) {
+          const x = is(n, C + t, s);
+          if (!x.c && !x.m.size) continue;
+          const q = lp.col(0, 1, c > 1 ? 1 : 0);
+          lp.row(new Expr().plus(x, -1).add(q), 0);
+          lp.row(new Expr().plus(x, c).plus(above, -1).add(q, -c), 0);
+          lp.row(new Expr().add(q).add(any, -1), 0);
+          above.plus(x); sum.add(q); seated.set(n, q);
+        }
+        lp.row(new Expr().plus(sum), c);
+        const before = new Expr();
+        for (const n of p.trainOrder[t]) {
+          const x = is(n, C + t, s);
+          if (!x.c && !x.m.size) continue;
+          const h = lp.col(0, 1);
+          lp.row(new Expr().plus(x, -1).add(h), 0);
+          lp.row(new Expr().plus(x).plus(before, -1).add(h, -1).add(any), 1);
+          before.plus(x); training.add(h); seated.set(n, h);
+        }
+        if (training.m.size) { lp.row(new Expr().plus(training), 1); lp.row(new Expr().plus(training).plus(sum, -1), 0); }
+      }
       const groups = new Map<string, { cost: number[]; who: Expr }>();
       for (let n = 0; n < N; n++) {
         const e = is(n, C + t, s);
+        if (p.shadow[n][t]) continue;
         if (!e.c && !e.m.size) continue;
         const cost = sectorCosts(p, n, t), key = cost.join();
         if (!groups.has(key)) groups.set(key, { cost, who: new Expr() });
-        groups.get(key)!.who.plus(e);
+        const q = seated.get(n);
+        groups.get(key)!.who.plus(q === undefined ? e : e.add(q, -1));
       }
       const got = Array.from({ length: p.K }, () => new Expr());
+      got[0].plus(training); // 트레이닝이 있으면 원래 차지가 섹터 1로 간다
       for (const { cost, who } of groups.values()) {
         const b = cost.reduce((m, x, k) => (x < cost[m] ? k : m), 0);
         if (cost[b] === Infinity) continue;
@@ -172,6 +206,10 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
       got.forEach((g, k) => { if (need.sectors[k] > 0) lp.le(new Expr().plus(g, -1), -need.sectors[k], R.sectorNeed.mode, R.sectorNeed.weight); });
     }
     for (const m of p.mentors) lp.le(Array.from({ length: S }, (_, k) => is(m.a, C + t, k + 1).plus(is(m.b, C + t, k + 1), -1)), 0, m.hard ? 'hard' : 'soft', c.weights.mentor);
+    for (const f of p.follows) if (f.days[t]) lp.le(Array.from({ length: S }, (_, k) => k + 1).flatMap((k) => {
+      const a = is(f.a, C + t, k), b = is(f.b, C + t, k), diff = () => new Expr().plus(a).plus(b, -1);
+      return f.days[t] === 'same' ? [diff(), new Expr().plus(diff(), -1)] : [diff()];
+    }), 0, f.hard ? 'hard' : 'soft', c.weights.mentor);
     for (const m of p.avoids) lp.le(Array.from({ length: S }, (_, k) => is(m.a, C + t, k + 1).plus(is(m.b, C + t, k + 1))), 1, m.hard ? 'hard' : 'soft', c.weights.avoid);
   }
 

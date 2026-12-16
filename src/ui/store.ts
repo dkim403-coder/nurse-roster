@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultSettings, newNurse, starterConfig } from '../core/defaults.ts';
 import { isDate } from '../core/dates.ts';
-import type { AppData, Config, Result } from '../core/types.ts';
+import { compile } from '../core/problem.ts';
+import { ensureRoles } from '../core/roles.ts';
+import type { AppData, Config, Nurse, Result, Settings } from '../core/types.ts';
 
 const KEY = 'nurse-roster-v1';
+
+// 차지가 켜고 끄는 값이던 때와 차지 인원이 없던 때의 자료를 지금 모양으로 바꾼다
+const nurse = (n: Nurse): Nurse => ({ ...newNurse(n), charge: (n.charge as unknown) === true ? 'yes' : n.charge === 'yes' || n.charge === 'train' ? n.charge : 'no' });
+const needs = (x: Settings['needs']): Settings['needs'] => Object.fromEntries(Object.entries(x ?? {}).map(([id, t]) => [id, {
+  weekday: { ...t.weekday, charge: t.weekday.charge ?? 1 }, weekend: { ...t.weekend, charge: t.weekend.charge ?? 1 }, holiday: { ...t.holiday, charge: t.holiday.charge ?? 1 },
+}]));
 
 /** 불러온 자료의 모양을 확인하고 빠진 항목은 기본값으로 채운다. */
 export function parseAppData(raw: unknown): AppData {
@@ -15,15 +23,15 @@ export function parseAppData(raw: unknown): AppData {
     const s = x.settings!, base = defaultSettings(s.shiftMode === 3 ? 3 : 2);
     return {
       settings: {
-        ...base, ...s,
+        ...base, ...s, needs: needs(s.needs ?? base.needs),
         constraints: { ...base.constraints, ...s.constraints, rules: { ...base.constraints.rules, ...s.constraints?.rules }, weights: { ...base.constraints.weights, ...s.constraints?.weights } },
         pdf: { ...base.pdf, ...s.pdf }, engine: { ...base.engine, ...s.engine },
       },
-      nurses: x.nurses!.map((n) => newNurse(n)),
+      nurses: x.nurses!.map(nurse),
       mentors: x.mentors ?? [], avoids: x.avoids ?? [], carry: x.carry ?? {},
     };
   };
-  const results = (Array.isArray(d.results) ? d.results : []).filter((r) => r?.roster && r.snapshot?.settings).map((r) => ({ ...r, snapshot: config(r.snapshot) }));
+  const results = (Array.isArray(d.results) ? d.results : []).filter((r) => r?.roster && r.snapshot?.settings).map((r) => { const snapshot = config(r.snapshot); return { ...r, snapshot, roster: ensureRoles(compile(snapshot), r.roster) }; });
   return { version: 1, config: config(c), results, currentId: results.some((r) => r.id === d.currentId) ? d.currentId! : null };
 }
 

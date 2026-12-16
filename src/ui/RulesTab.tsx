@@ -34,10 +34,12 @@ export function RulesTab({ store }: { store: Store }) {
       <Section title="인원과 배치">{table(<>
         {Row({ id: 'staffing', desc: '듀티별 최소·최대 인원' })}
         {Row({ id: 'sectorNeed', desc: '섹터마다 필요한 인원을 채움' })}
-        {Row({ id: 'charge', desc: '듀티마다 차지 가능자 최소 1명' })}
+        {Row({ id: 'charge', desc: '인원·섹터에서 정한 차지 인원을 채움' })}
+        {Row({ id: 'trainee', desc: '한 듀티에 차지 트레이닝은 1명까지' })}
         {Row({ id: 'sectorCover', modes: SOFT, desc: '본래 섹터 대신 하위 섹터에 배치' })}
         {Row({ id: 'sectorException', modes: SOFT, desc: '예외 섹터에 배치. 우선순위 n번째는 n배 벌점' })}
         {Item({ id: 'mentor', desc: '신규가 일하는 날 선임이 같은 듀티' })}
+        <tr><th scope="row">프리셉터 동행<small>프리셉터 기간에 같은 근무</small></th><td /><td><span className="muted">항목마다 지정</span></td><td><span className="muted">동반 지정과 같음</span></td></tr>
         {Item({ id: 'avoid', desc: '기피 쌍이 같은 듀티에 배치됨' })}
       </>)}</Section>
       <Section title="연속 근무와 전환">{table(<>

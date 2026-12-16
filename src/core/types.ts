@@ -13,10 +13,10 @@ export interface Duty {
 export interface LeaveType { id: string; name: string; label: string; hours: number; countsAsOff: boolean }
 
 export type DayType = 'weekday' | 'weekend' | 'holiday';
-export interface StaffNeed { min: number; max: number; /** 섹터별 필요 인원 */ sectors: number[] }
+export interface StaffNeed { min: number; max: number; /** 꼭 있어야 하는 차지 인원 */ charge: number; /** 섹터별 필요 인원 */ sectors: number[] }
 
 export const RULE_KEYS = [
-  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'maxConsecDuty', 'maxConsecTotal',
+  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'trainee', 'maxConsecDuty', 'maxConsecTotal',
   'transition', 'minRest', 'nightOff', 'pattern', 'workdays', 'fairNight', 'fairWeekend', 'fairHoliday',
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
@@ -48,12 +48,14 @@ export interface Settings {
   refOff: number;
   refHours: number;
   sectors: string[];
+  /** separate: 차지는 섹터를 맡지 않는 별도 자리. shared: 차지도 섹터를 맡는다 */
+  chargeSeat: 'separate' | 'shared';
   needs: Record<string, Record<DayType, StaffNeed>>;
   leaveTypes: LeaveType[];
   constraints: Constraints;
   holidayOverrides: Record<string, { on: boolean; name: string }>;
   memos: Record<string, string>;
-  pdf: { leaveColumns: string[]; remarkTitle: string; confirmDate: string };
+  pdf: { leaveColumns: string[]; remarkTitle: string; confirmDate: string; showRoles: boolean };
   engine: { kind: 'auto' | 'milp' | 'heuristic'; candidates: number; timeLimit: number };
 }
 
@@ -61,6 +63,11 @@ export interface Settings {
 export interface DayEntry { code: string; wish: boolean; mode?: 'hard' | 'soft' }
 export interface LongLeave { type: string; start: string; end: string }
 export interface WeeklyTarget { code: string; op: 'min' | 'max' | 'exact'; count: number; mode: 'hard' | 'soft' }
+
+/** no: 불가, train: 트레이닝 중(단독 차지 불가), yes: 가능 */
+export type ChargeLevel = 'no' | 'train' | 'yes';
+
+export interface Preceptor { id: string; from: string; to: string; mode: 'hard' | 'soft' }
 
 export interface Nurse {
   id: string;
@@ -70,7 +77,12 @@ export interface Nurse {
   sector: number; // 1부터
   /** 예외 섹터. 앞에 있을수록 우선순위가 높다 */
   exceptions: number[];
-  charge: boolean;
+  charge: ChargeLevel;
+  /** 차지 트레이닝 기간. 비우면 근무표 기간 전체 */
+  trainFrom: string;
+  trainTo: string;
+  /** 프리셉터 기간. 이 동안 근무표에는 나오지만 인원·섹터·차지에는 세지 않고, 프리셉터와 같은 근무를 한다 */
+  preceptor: Preceptor | null;
   /** 배정 가능한 듀티. 빈 배열이면 기본 듀티 전체 */
   allowed: string[];
   randomOff: number;
@@ -99,7 +111,7 @@ export interface Config {
 }
 
 /** c: 듀티 id, 'OFF', 휴가 종류 id */
-export interface Cell { c: string; s?: number; lock?: boolean; rnd?: boolean }
+export interface Cell { c: string; s?: number; /** 역할. C: 차지, T: 차지 트레이닝, S: 서브차지 */ r?: 'C' | 'T' | 'S'; lock?: boolean; rnd?: boolean }
 export type Roster = Record<string, Cell[]>;
 
 export interface Result {

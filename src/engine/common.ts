@@ -1,4 +1,5 @@
 import type { Problem } from '../core/problem.ts';
+import { markRoles, pickRoles } from '../core/roles.ts';
 import { C, covers } from '../core/problem.ts';
 import { HARD, assignSectors, sectorCosts } from '../core/sectors.ts';
 import type { Cell, Config, Roster } from '../core/types.ts';
@@ -22,6 +23,10 @@ export const shortCost = (p: Problem) => {
   return r.mode === 'off' ? 0 : r.mode === 'hard' ? HARD : r.weight;
 };
 
+/** 별도 차지 자리에서 트레이닝이 있으면 원래 차지가 섹터 1의 한 자리를 채운다. */
+export const sectorNeed = (p: Problem, t: number, k: number, training: boolean) =>
+  p.need[t][k]!.sectors.slice(0, p.K).map((v, i) => (i === 0 && training && p.separate ? Math.max(0, v - 1) : v));
+
 /** 섹터를 배정해 화면에서 쓰는 근무표로 바꾼다. 잠금 표시는 그대로 옮긴다. */
 export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
   const out: Roster = {};
@@ -38,9 +43,11 @@ export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
   for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) {
     const need = p.need[t][k];
     if (!need) continue;
-    const who = p.nurses.map((_, i) => i).filter((i) => x[i][C + t] === k);
-    const { sector } = assignSectors(who.map((i) => sectorCosts(p, i, t)), need.sectors.slice(0, p.K), shortCost(p));
+    const r = pickRoles(p, t, k, (i) => x[i][C + t] === k);
+    const who = p.nurses.map((_, i) => i).filter((i) => x[i][C + t] === k && !p.shadow[i][t] && !(p.separate && (r.seats.includes(i) || i === r.trainee || i === r.mentor)));
+    const { sector } = assignSectors(who.map((i) => sectorCosts(p, i, t)), sectorNeed(p, t, k, r.mentor >= 0), shortCost(p));
     who.forEach((i, j) => { out[p.nurses[i].id][t].s = sector[j]; });
+    markRoles(p, t, k, (i) => out[p.nurses[i].id][t]);
   }
   return out;
 }
@@ -49,11 +56,11 @@ export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
 export function drawRandomOff(cfg: Config, p: Problem, rng: Rng, locks?: Roster): Set<number>[] {
   const slack = p.days.map((_, t) => {
     const min = p.need[t].reduce((a, n) => a + (n?.min ?? 0), 0);
-    return p.nurses.filter((_, i) => p.fixed[i][t] !== 0 && p.base.some((b, k) => b && p.allowed[i][k])).length - min;
+    return p.nurses.filter((_, i) => p.fixed[i][t] !== 0 && !p.shadow[i][t] && p.base.some((b, k) => b && p.allowed[i][k])).length - min;
   });
   return p.nurses.map((n, i) => {
     const pick = new Set<number>();
-    const open = p.days.map((_, t) => t).filter((t) => !n.entries[p.days[t]] && !covers(n.longLeaves, p.days[t]) && !locks?.[n.id]?.[t]?.lock && p.fixed[i][t] === -1);
+    const open = p.days.map((_, t) => t).filter((t) => !p.shadow[i][t] && !n.entries[p.days[t]] && !covers(n.longLeaves, p.days[t]) && !locks?.[n.id]?.[t]?.lock && p.fixed[i][t] === -1);
     // 잠가 둔 랜덤 오프는 이미 뽑힌 것으로 센다
     const want = n.randomOff - (locks?.[n.id]?.filter((c) => c.lock && c.rnd).length ?? 0);
     while (pick.size < want && open.length) {

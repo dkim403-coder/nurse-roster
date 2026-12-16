@@ -39,6 +39,16 @@ export interface Problem {
   badRest: boolean[][][]; // [간격 1|2][a][b]
   patterns: number[][];
   maxDuty: number[];
+  /** [n][d] 프리셉터 기간이라 인원에 세지 않는 날 */
+  shadow: boolean[][];
+  /** 프리셉티 a가 프리셉터 b의 근무를 따라간다. days[d]: 'same'=똑같이, 'within'=휴가·오프 입력이 있어 쉬어도 됨, null=기간 밖 */
+  follows: { a: number; b: number; hard: boolean; days: ('same' | 'within' | null)[] }[];
+  capable: boolean[][]; // [n][d] 차지 가능
+  train: boolean[][]; // [n][d] 그날 차지 트레이닝 중
+  /** 날짜별로 차지 자리에 앉는 우선순위 */
+  seatOrder: number[][];
+  trainOrder: number[][];
+  separate: boolean;
   mentors: { a: number; b: number; hard: boolean }[];
   avoids: { a: number; b: number; hard: boolean }[];
   pools: { night: number[]; weekend: number[]; holiday: number[] };
@@ -111,12 +121,27 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
   const pair = (a: string, b: string, mode: string) =>
     index.has(a) && index.has(b) && a !== b ? [{ a: index.get(a)!, b: index.get(b)!, hard: mode === 'hard' }] : [];
 
-  // 공정성 비교 대상: 파트타임, 공정성 제외, 휴가로 기간의 30% 이상을 비우는 사람은 뺀다
+  const shadow = nurses.map((n) => days.map((d) => !!n.preceptor && (!n.preceptor.from || d >= n.preceptor.from) && (!n.preceptor.to || d <= n.preceptor.to)));
+
+  // 공정성 비교 대상: 파트타임, 공정성 제외, 휴가와 프리셉터 기간으로 기간의 30% 이상을 비우는 사람은 뺀다
   const bases = dutyIds.map((_, k) => k + 1).filter((k) => base[k]);
   const pool = nurses.flatMap((n, i) => {
-    const away = days.filter((d) => covers(n.longLeaves, d) || (n.entries[d] && n.entries[d].code !== OFF)).length;
+    const away = days.filter((d, t) => shadow[i][t] || covers(n.longLeaves, d) || (n.entries[d] && n.entries[d].code !== OFF)).length;
     return n.partTimeMax == null && !n.fairExclude && away < T * 0.3 ? [i] : [];
   });
+  const capable = nurses.map((n, i) => days.map((_, t) => n.charge === 'yes' && !shadow[i][t]));
+  const train = nurses.map((n, i) => days.map((d, t) => !shadow[i][t] && n.charge === 'train' && (!n.trainFrom || d >= n.trainFrom) && (!n.trainTo || d <= n.trainTo)));
+  // 목록 순서가 기본이고, 잠근 칸의 역할은 그대로 지키도록 앞으로 당긴다. 역할 없이 잠근 사람은 맨 뒤로 보낸다.
+  const order = (t: number, ok: (n: number) => boolean) => {
+    const at = (n: number) => opt.locks?.[nurses[n].id]?.[t];
+    const rank = (n: number) => {
+      const c = at(n);
+      if (!c?.lock || !st(c.c)) return 2;
+      if (c.r === 'T' || (c.r === 'S' && nurses.some((_, m) => at(m)?.c === c.c && at(m)?.r === 'T'))) return 0;
+      return c.r === 'C' ? 1 : 3;
+    };
+    return nurses.map((_, n) => n).filter(ok).map((n) => ({ n, r: rank(n) })).sort((a, b) => a.r - b.r || a.n - b.n).map((x) => x.n);
+  };
   const rotating = pool.filter((i) => bases.every((k) => allowed[i][k]));
 
   return {
@@ -126,6 +151,14 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
     carryOff: codes.map((r) => Uint8Array.from({ length: C }, (_, i) => (r[i] ? isOff(r[i]!) : 0))),
     carryKnown: codes.map((r) => Array.from({ length: C }, (_, i) => !!r[i])),
     need: types.map((ty) => [null, ...s.duties.map((d) => (d.custom ? null : s.needs[d.id]?.[ty] ?? null))]),
+    shadow, capable, train,
+    follows: nurses.flatMap((n, a) => {
+      const b = n.preceptor ? index.get(n.preceptor.id) : undefined;
+      return b === undefined || b === a ? [] : [{ a, b, hard: n.preceptor!.mode === 'hard', days: days.map((d, t) => (!shadow[a][t] ? null : n.entries[d] || covers(n.longLeaves, d) ? 'within' as const : 'same' as const)) }];
+    }),
+    separate: s.chargeSeat === 'separate',
+    seatOrder: days.map((_, t) => order(t, (n) => capable[n][t])),
+    trainOrder: days.map((_, t) => order(t, (n) => train[n][t])),
     patterns: c.patterns.filter((p) => p.length > 1 && p.every((x) => x === OFF || st(x))).map((p) => p.map(st)),
     maxDuty: [0, ...dutyIds.map((id) => c.maxConsecDuty[id] ?? 0)],
     mentors: cfg.mentors.flatMap((m) => pair(m.junior, m.senior, m.mode)),

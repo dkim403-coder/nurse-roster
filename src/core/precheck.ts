@@ -16,12 +16,19 @@ export function inputErrors(cfg: Config): string[] {
     if (!n) { out.push(`${d.name} ${label} 인원이 설정되지 않았습니다.`); continue; }
     const sum = n.sectors.reduce((a, b) => a + b, 0);
     if (n.min > n.max) out.push(`${d.name} ${label}: 최소 인원(${n.min})이 최대 인원(${n.max})보다 많습니다.`);
-    if (sum > n.max) out.push(`${d.name} ${label}: 섹터 필요 인원 합(${sum})이 최대 인원(${n.max})보다 많습니다.`);
+    const seat = s.chargeSeat === 'separate' ? n.charge : 0;
+    if (n.charge > n.max) out.push(`${d.name} ${label}: 차지 인원(${n.charge})이 최대 인원(${n.max})보다 많습니다.`);
+    if (seat && sum + seat > n.max) out.push(`${d.name} ${label}: 차지 ${seat}명과 섹터 필요 인원 ${sum}명의 합이 최대 인원(${n.max})보다 많습니다.`);
+    else if (sum > n.max) out.push(`${d.name} ${label}: 섹터 필요 인원 합(${sum})이 최대 인원(${n.max})보다 많습니다.`);
   }
   for (const n of cfg.nurses) {
     const w = days.filter((d) => n.entries[d]?.wish && n.entries[d].code === OFF).length;
     if (w > s.constraints.wishOffCap) out.push(`${n.name}: 희망 오프 ${w}개가 상한(${s.constraints.wishOffCap}개)을 넘습니다.`);
     if (n.minDays != null && n.maxDays != null && n.minDays > n.maxDays) out.push(`${n.name}: 최소 근무일수가 최대보다 많습니다.`);
+    const pr = n.preceptor;
+    if (pr && !cfg.nurses.some((x) => x.id === pr.id && x.id !== n.id)) out.push(`${n.name}: 프리셉터 기간을 함께할 프리셉터를 고르세요.`);
+    if (pr && pr.from && pr.to && pr.to < pr.from) out.push(`${n.name}: 프리셉터 기간의 종료일이 시작일보다 빠릅니다.`);
+    if (n.charge === 'train' && n.trainFrom && n.trainTo && n.trainTo < n.trainFrom) out.push(`${n.name}: 트레이닝 기간의 종료일이 시작일보다 빠릅니다.`);
     if (n.sector > s.sectors.length) out.push(`${n.name}: 본래 섹터 ${n.sector}이(가) 없는 섹터입니다.`);
   }
   return out;
@@ -39,12 +46,13 @@ export function capacityIssues(p: Problem): string[] {
     for (let k = 1; k <= p.S; k++) {
       const nd = p.need[t][k];
       if (!nd) continue;
-      const av = p.nurses.map((_, n) => n).filter((n) => free(n, t, k));
+      const av = p.nurses.map((_, n) => n).filter((n) => free(n, t, k) && !p.shadow[n][t]);
       av.forEach((n) => any.add(n));
       need += nd.min;
       const name = s.duties[k - 1].name;
       if (R.staffing.mode === 'hard' && av.length < nd.min) out.push(`${md(p.days[t])} ${name}: 가능 인원 ${av.length}명 < 최소 ${nd.min}명.${who}`);
-      if (R.charge.mode === 'hard' && nd.min > 0 && !av.some((n) => p.nurses[n].charge)) out.push(`${md(p.days[t])} ${name}: 근무할 수 있는 차지가 없습니다.${who}`);
+      const ch = av.filter((n) => p.capable[n][t]).length;
+      if (R.charge.mode === 'hard' && nd.min > 0 && ch < nd.charge) out.push(`${md(p.days[t])} ${name}: 근무할 수 있는 차지 ${ch}명 < 필요 ${nd.charge}명.${who}`);
       if (R.sectorNeed.mode === 'hard') for (let x = 1; x <= p.K; x++) {
         const c = av.filter((n) => sectorKind(p.nurses[n], x)).length, w = nd.sectors[x - 1] ?? 0;
         if (c < w) out.push(`${md(p.days[t])} ${name} ${s.sectors[x - 1]}: 배치 가능 ${c}명 < 필요 ${w}명.${who}`);
@@ -57,7 +65,7 @@ export function capacityIssues(p: Problem): string[] {
     p.nurses.forEach((n, i) => {
       if (!p.base.some((b, k) => b && p.allowed[i][k])) return;
       const open = Array.from(p.fixed[i]).filter((f) => f !== 0).length;
-      sup += Math.min(open, n.maxDays ?? Infinity, n.partTimeMax ?? Infinity);
+      sup += Math.min(Array.from(p.fixed[i]).filter((f, t) => f !== 0 && !p.shadow[i][t]).length, n.maxDays ?? Infinity, n.partTimeMax ?? Infinity);
       if (n.minDays != null && open < n.minDays) out.push(`${n.name}: 근무 가능한 날 ${open}일 < 최소 근무일수 ${n.minDays}일`);
     });
     for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) dem += p.need[t][k]?.min ?? 0;
