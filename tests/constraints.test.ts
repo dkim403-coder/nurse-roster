@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { need, sameNeeds } from '../src/core/defaults.ts';
+import { check } from '../src/core/evaluate.ts';
 import { compile } from '../src/core/problem.ts';
+import { summarize } from '../src/core/summary.ts';
+import { toRoster } from '../src/engine/common.ts';
 import { ensureRoles, lineup } from '../src/core/roles.ts';
 import { counts, on, run, sheet, tiny } from './helpers.ts';
 
@@ -68,6 +71,25 @@ describe('역할·쌍', () => {
     expect(lineup(p, 0, 2, (n) => r[p.nurses[n].id][0])).toEqual([]);
     const q = ensureRoles(p, sheet(c, 'D .', '. .', 'D .', 'D .', '. .', '. .')); // 섹터 1에 차지뿐이면 다음 자리가 서브
     expect(lineup(p, 0, 1, (n) => q[p.nurses[n].id][0]).map((x) => x.label + x.name.slice(-1))).toEqual(['차지0', '서브3', '32']);
+  });
+  it('섹터 1의 윗사람이 섹터 2를 커버해도 서브는 윗사람이고, 커버는 아랫사람이 간다', () => {
+    const c = tiny([{ charge: 'yes' }, {}, {}, { sector: 3 }], 1), p = compile(c);
+    const show = (r: ReturnType<typeof sheet>) => lineup(p, 0, 1, (n) => r[p.nurses[n].id][0]).map((x) => x.label + x.name.slice(-1));
+    // 예전에 저장한 표: 윗사람(1)이 섹터 2에 있고 아랫사람(2)이 서브로 적혀 있다
+    expect(show(ensureRoles(p, sheet(c, 'D/1/C', 'D/2', 'D/1/S', 'D/3')))).toEqual(['차지0', '서브1', '32', '43']);
+    on(c, 'sectorNeed'); c.settings.needs.D = sameNeeds(need(4, null, [2, 1, 1]));
+    const q = compile(c), out = toRoster(q, q.nurses.map(() => Int8Array.from([0, 0, 0, 0, 0, 0, 0, 1])));
+    expect(q.nurses.map((n) => out[n.id][0].s)).toEqual([1, 1, 2, 3]);
+    expect(show(out)).toEqual(['차지0', '서브1', '32', '43']);
+  });
+  it('관리자 당직은 시간만 더하고 연속 근무와 인원에는 세지 않는다', () => {
+    const c = on(on(tiny([{ manager: true, allowed: ['P'] }], 14), 'maxConsecTotal'), 'staffing');
+    c.settings.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#fff', custom: true });
+    c.nurses[0].entries['2026-12-19'] = { code: 'oncall', wish: false }; // 월~금 근무 뒤 토요일 당직
+    const p = compile(c), r = toRoster(p, p.nurses.map((_, n) => Int8Array.from([...p.carry[n], ...p.fixed[n]])));
+    expect(r.n0.map((x) => x.c).join(' ')).toBe('P P P P P oncall OFF P P P P OFF OFF OFF'); // 12/25는 공휴일
+    expect(check(p, r).hard).toBe(0);
+    expect(summarize(r.n0, c.settings)).toMatchObject({ off: 4, hours: 80, leave: { oncall: 1 } });
   });
   it('별도 차지 자리는 섹터 인원에 세지 않고, 서브차지는 섹터 1을 채운다', () => {
     const c = on(tiny([{ charge: 'yes', sector: 2 }, { charge: 'train', sector: 2 }, { sector: 2 }], 1), 'sectorNeed');
@@ -184,6 +206,13 @@ describe('역할·쌍', () => {
     expect(counts(d, 'D .', '. D', 'D .', '. .', '. D', '. D')).toEqual({ subSeat: 1 });
     d.nurses[4].exceptions = [1];
     expect(counts(d, 'D .', '. D', 'D .', '. .', '. D', '. D')).toEqual({});
+  });
+  it('차지 가능자는 차지와 서브까지만 들어가고, 트레이닝 중인 사람도 함께 센다', () => {
+    const c = on(tiny([{ charge: 'yes' }, { charge: 'yes' }, { charge: 'yes' }, { charge: 'train' }, {}], 3), 'chiefMax', 'soft');
+    expect(counts(c, 'D D D', 'D . D', '. . D', '. D .', 'D D D')).toEqual({ chiefMax: 1 });
+    expect(counts(c, 'D N .', 'D N .', '. . .', 'D . .', '. . .')).toEqual({ chiefMax: 1 });
+    const p = compile(c), r = ensureRoles(p, sheet(c, 'D . .', '. . .', 'D . .', '. . .', 'D . .'));
+    expect(lineup(p, 0, 1, (n) => r[p.nurses[n].id][0]).map((x) => x.label + x.name.slice(-1))).toEqual(['차지0', '서브2', '34']);
   });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);

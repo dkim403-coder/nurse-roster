@@ -45,6 +45,16 @@ const nextDay = (d?: string) => (d && isDate(d) ? addDays(d, 1) : '');
 
 const HS = ['hard', 'soft'] as const;
 
+/** 관리자로 정하면 목록 맨 위의 관리자들 다음으로 옮기고, 해제하면 넣어 둔 당직을 지운다 */
+function setManager(c: Config, id: string, on: boolean) {
+  const i = c.nurses.findIndex((x) => x.id === id), n = c.nurses[i];
+  n.manager = on;
+  if (on) { c.nurses.splice(i, 1); const at = c.nurses.findIndex((x) => !x.manager); c.nurses.splice(at < 0 ? c.nurses.length : at, 0, n); }
+  else for (const [d, e] of Object.entries(n.entries)) if (c.settings.leaveTypes.find((l) => l.id === e.code)?.oncall) delete n.entries[d];
+}
+/** 이 사람에게 넣을 수 있는 휴가 종류. 당직은 관리자에게만 */
+const kinds = (n: Nurse, s: Settings) => s.leaveTypes.filter((l) => !l.oncall || n.manager);
+
 /** 근무자를 지우고 이월·동반·기피 쌍에서도 뺀다 */
 function removeNurses(c: Config, ids: Set<string>) {
   c.nurses = c.nurses.filter((n) => !ids.has(n.id));
@@ -84,12 +94,16 @@ export function NurseTab({ store }: { store: Store }) {
         }}>근무자 추가</button><button type="button" onClick={() => setBulk(true)}>여러 명 추가</button></>}>
           <Groups store={store} />
           <div className="scroll list"><table className="people"><thead><tr><th><input type="checkbox" aria-label="모두 선택" title="모두 선택" disabled={!config.nurses.length} checked={picked.length > 0 && picked.length === config.nurses.length}
-            ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th>{s.groups.length > 0 && <th>그룹</th>}<th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
+            ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < config.nurses.length; }} onChange={(e) => setMarked(new Set(e.target.checked ? config.nurses.map((n) => n.id) : []))} /></th><th>순서</th><th title="관리자는 표에서 따로 묶고 당직 근무를 넣을 수 있습니다">관리자</th>{s.groups.length > 0 && <th>그룹</th>}<th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
             {config.nurses.map((n, i) => {
               const set = (fn: (n: Nurse) => void) => edit((c) => fn(c.nurses[i]));
               return <tr key={n.id} className={`${n.id === sel ? 'sel' : ''}${i > 0 && groupOf(config.nurses[i - 1], s) !== groupOf(n, s) ? ' first' : ''}`} onClick={() => setSel(n.id)} onFocus={() => setSel(n.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${n.name} 선택`} checked={marked.has(n.id)} onChange={(e) => mark(n.id, e.target.checked)} /></td>
                 <td className="order"><button type="button" aria-label={`${n.name} 위로`} disabled={i === 0} onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button><button type="button" aria-label={`${n.name} 아래로`} disabled={i === config.nurses.length - 1} onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button></td>
+                <td><input type="checkbox" aria-label={`${n.name} 관리자`} checked={n.manager} onChange={(e) => {
+                  const on = e.target.checked, duty = Object.values(n.entries).filter((x) => s.leaveTypes.find((l) => l.id === x.code)?.oncall).length;
+                  if (on || !duty || confirm(`${n.name}에게 넣어 둔 당직 ${duty}개도 지워집니다. 관리자를 해제할까요?`)) edit((c) => setManager(c, n.id, on));
+                }} /></td>
                 {s.groups.length > 0 && <td><select aria-label={`${n.name} 그룹`} value={groupOf(n, s)} onChange={(e) => set((x) => { x.group = e.target.value; })}><option value="">없음</option>{s.groups.map((g) => <option key={g} value={g}>{g}</option>)}</select></td>}
                 <td><input aria-label="직책" value={n.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></td>
                 <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
@@ -110,8 +124,10 @@ export function NurseTab({ store }: { store: Store }) {
 function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: number }) {
   const { config, edit } = store, s = config.settings, cap = s.constraints.wishOffCap;
   const set = (fn: (n: Nurse, c: Config) => void) => edit((c) => fn(c.nurses[idx], c));
-  const [brush, setBrush] = useState(OFF);
-  const [wish, setWish] = useState(true);
+  const [kind, setBrush] = useState(OFF);
+  const [asWish, setWish] = useState(true);
+  // 당직은 관리자에게만, 언제나 확정으로 넣는다
+  const brush = kind === OFF || kinds(n, s).some((l) => l.id === kind) ? kind : OFF, oncall = !!s.leaveTypes.find((l) => l.id === brush)?.oncall, wish = asWish && !oncall;
   const [mode, setMode] = useState<'' | 'hard' | 'soft'>('');
   const [msg, setMsg] = useState('');
   const days = range(s.start, s.end);
@@ -139,14 +155,15 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
     <Section title={`${n.name} 상세`} actions={<button type="button" className="quiet danger" onClick={() => {
       if (confirm(`${n.name} 근무자를 삭제할까요? 기피·동반 쌍에서도 빠집니다.`)) edit((c) => removeNurses(c, new Set([n.id])));
     }}>근무자 삭제</button>}>
-      <h3>희망 오프·휴가</h3>
+      <h3>{n.manager ? '희망 오프·휴가·당직' : '희망 오프·휴가'}</h3>
       <div className="set">
-        <div className="seg" role="group" aria-label="종류">{[[OFF, 'OFF'], ...s.leaveTypes.map((l) => [l.id, l.label])].map(([id, l]) => <button type="button" key={id} className={brush === id ? 'on' : ''} aria-pressed={brush === id} onClick={() => setBrush(id)}>{l}</button>)}</div>
-        <div className="seg" role="group" aria-label="구분"><button type="button" className={wish ? 'on' : ''} aria-pressed={wish} onClick={() => setWish(true)}>희망</button><button type="button" title="관리자가 정한 오프·휴가. 항상 지킴" className={wish ? '' : 'on'} aria-pressed={!wish} onClick={() => setWish(false)}>확정</button></div>
+        <div className="seg" role="group" aria-label="종류">{[[OFF, 'OFF'], ...kinds(n, s).map((l) => [l.id, l.label])].map(([id, l]) => <button type="button" key={id} className={brush === id ? 'on' : ''} aria-pressed={brush === id} onClick={() => setBrush(id)}>{l}</button>)}</div>
+        {!oncall && <div className="seg" role="group" aria-label="구분"><button type="button" className={wish ? 'on' : ''} aria-pressed={wish} onClick={() => setWish(true)}>희망</button><button type="button" title="관리자가 정한 오프·휴가. 항상 지킴" className={wish ? '' : 'on'} aria-pressed={!wish} onClick={() => setWish(false)}>확정</button></div>}
         {wish && <select aria-label="이 날짜의 방식" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="">근무자 기본값</option><option value="hard">이 날짜만 Hard</option><option value="soft">이 날짜만 Soft</option></select>}
         <button type="button" title="상근자처럼 주말과 공휴일을 모두 쉬는 사람에게 씁니다. 이미 입력한 날은 그대로 둡니다." onClick={() => set((x) => { for (const d of days) if (!x.entries[d] && dayType(d, s.holidayOverrides) !== 'weekday') x.entries[d] = { code: OFF, wish: false }; })}>주말·공휴일 확정 OFF</button>
       </div>
       <p className="hint">종류를 고른 뒤 날짜를 누르면 들어가고, 다시 누르면 지워집니다. 희망 오프 {wishOffs}/{cap}개</p>
+      {n.manager && <p className="hint">당직은 근무시간에 더하고, 데이·나이트 인원과 연속 근무에는 세지 않습니다. 당직 시간은 기본 설정의 휴가 종류에서 바꿉니다.{!office(n, s) && ' 지금은 교대근무로 배정됩니다. 상근이면 아래 고정 듀티에서 상근을 선택하세요.'}</p>}
       {msg && <p className="error">{msg}</p>}
       <Calendar start={s.start} end={s.end} weekStart={s.weekStart} onPick={pick} render={(d) => {
         const e = n.entries[d], long = n.longLeaves.find((l) => l.start <= d && d <= l.end), h = holidayName(d, s.holidayOverrides);
@@ -167,7 +184,7 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
       <h3>장기휴가</h3>
       <div className="stack">
         {n.longLeaves.map((l, i) => <div className="set" key={i}>
-          <select aria-label="장기휴가 종류" value={l.type} onChange={(e) => set((x) => { x.longLeaves[i].type = e.target.value; })}>{s.leaveTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+          <select aria-label="장기휴가 종류" value={l.type} onChange={(e) => set((x) => { x.longLeaves[i].type = e.target.value; })}>{s.leaveTypes.filter((t) => !t.oncall).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
           <input aria-label="장기휴가 시작일" type="date" value={l.start} onChange={(e) => { const v = e.target.value; if (isDate(v)) set((x) => { x.longLeaves[i].start = v; }); }} /> ~
           <input aria-label="장기휴가 종료일" type="date" value={l.end} onChange={(e) => { const v = e.target.value; if (isDate(v)) set((x) => { x.longLeaves[i].end = v; }); }} />
           <button type="button" className="quiet" onClick={() => set((x) => { x.longLeaves.splice(i, 1); })}>삭제</button>
@@ -278,7 +295,7 @@ const before = (s: Settings) => range(addDays(s.start, -7), addDays(s.start, -1)
 function CarryPick({ store, nurse: n, day: d }: { store: Store; nurse: Nurse; day: string }) {
   const { config, edit } = store, s = config.settings;
   return <select aria-label={`${n.name} ${md(d)} 직전 근무`} value={config.carry[n.id]?.[d] ?? ''} onChange={(e) => edit((c) => { const r = (c.carry[n.id] ??= {}); if (e.target.value) r[d] = e.target.value; else delete r[d]; })}>
-    <option value="">-</option>{[...s.duties.map((x) => x.id), OFF, ...s.leaveTypes.map((x) => x.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}
+    <option value="">-</option>{[...s.duties.map((x) => x.id), OFF, ...kinds(n, s).map((x) => x.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}
   </select>;
 }
 

@@ -12,6 +12,8 @@ export const baseDuties = (mode: 2 | 3): Duty[] =>
         { id: 'N', name: '나이트', short: 'N', start: '23:00', end: '07:00', hours: 8, color: '#c9d8f5', custom: false },
       ];
 
+export const ONCALL: LeaveType = { id: 'oncall', name: '당직', label: '당직', hours: 8, countsAsOff: false, oncall: true };
+
 export const defaultLeaves = (): LeaveType[] => [
   { id: 'annual', name: '연차', label: '년차', hours: 8, countsAsOff: false },
   { id: 'edu', name: '교육', label: '교육', hours: 8, countsAsOff: false },
@@ -20,6 +22,7 @@ export const defaultLeaves = (): LeaveType[] => [
   { id: 'union', name: '노조', label: '노조', hours: 8, countsAsOff: false },
   { id: 'maternity', name: '출산휴가', label: '출산', hours: 0, countsAsOff: false },
   { id: 'parental', name: '육아휴직', label: '육휴', hours: 0, countsAsOff: false },
+  { ...ONCALL },
 ];
 
 export const defaultConstraints = (mode: 2 | 3): Constraints => ({
@@ -29,13 +32,14 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     sectorEven: { mode: 'soft', weight: 8 },
     crewEven: { mode: 'soft', weight: 8 },
     subSeat: { mode: 'soft', weight: 10 },
+    chiefMax: { mode: 'soft', weight: 8 },
     sectorCover: { mode: 'soft', weight: 1 },
     sectorException: { mode: 'soft', weight: 8 },
     charge: { mode: 'hard', weight: 60 },
     trainee: { mode: 'soft', weight: 10 },
     noviceMax: { mode: 'soft', weight: 15 },
     noviceOver: { mode: 'soft', weight: 2 },
-    noviceOff: { mode: 'soft', weight: 10 },
+    noviceOff: { mode: 'soft', weight: 20 },
     staffBase: { mode: 'soft', weight: 30 },
     offGoal: { mode: 'soft', weight: 3 },
     offEven: { mode: 'soft', weight: 6 },
@@ -74,7 +78,7 @@ export const sameNeeds = (n: StaffNeed): Record<DayType, StaffNeed> => ({
 });
 
 export const newNurse = (p: Partial<Nurse> = {}): Nurse => ({
-  id: crypto.randomUUID(), group: '', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
+  id: crypto.randomUUID(), group: '', manager: false, title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
   charge: 'no', trainFrom: '', trainTo: '', preceptor: null, novice: null, counted: null, prefer: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
   partTimeMax: null, minDays: null, maxDays: null, weekly: [], fairExclude: false, remark: '', ...p,
 });
@@ -95,7 +99,7 @@ export function starterConfig(): Config {
   s.sectors = ['섹터 1'];
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = { D: sameNeeds(need(1, null, [1])), N: sameNeeds(need(1, null, [1])) };
-  const head = newNurse({ id: 'n1', title: '수간호사', name: '이범호', allowed: ['P'] });
+  const head = newNurse({ id: 'n1', manager: true, title: '수간호사', name: '이범호', allowed: ['P'] });
   const staff = ['양현종', '김도영', '윤석민', '김다운대로'].map((name, i) => newNurse({ id: `n${i + 2}`, name, charge: 'yes' }));
   return { settings: s, nurses: [head, ...staff], mentors: [], avoids: [], carry: {} };
 }
@@ -135,6 +139,7 @@ export function sampleConfig(): Config {
     });
   });
   const at = (i: number) => nurses[i - 1];
+  at(1).manager = true;
   at(1).allowed = ['P'];
   // 상근자는 주말·공휴일을 쉰다
   for (const d of ['2026-12-19', '2026-12-20', '2026-12-25', '2026-12-26', '2026-12-27', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-09', '2027-01-10'])

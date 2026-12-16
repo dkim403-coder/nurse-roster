@@ -80,7 +80,7 @@ export function BasicTab({ store }: { store: Store }) {
         </tbody></table></div>
       </Section>
 
-      <Section title="휴가 종류" hint="인정 시간은 근무시간 합계에 더해집니다. 'OFF에 포함'을 켜면 OFF 갯수와 주간 OFF에도 셉니다."
+      <Section title="휴가 종류" hint="당직은 관리자에게만 넣을 수 있는 근무입니다. 인정 시간은 근무시간 합계에 더해집니다. 'OFF에 포함'을 켜면 OFF 갯수와 주간 OFF에도 셉니다."
         actions={<button type="button" onClick={() => edit((c) => { c.settings.leaveTypes.push({ id: `leave-${crypto.randomUUID().slice(0, 8)}`, name: '새 휴가', label: '휴가', hours: 0, countsAsOff: false }); })}>종류 추가</button>}>
         <div className="scroll"><table className="form"><thead><tr><th>종류</th><th>표시 이름</th><th>인정 시간</th><th>OFF에 포함</th><th>PDF 집계 열</th><th /></tr></thead><tbody>
           {s.leaveTypes.map((l, i) => <tr key={l.id}>
@@ -89,10 +89,10 @@ export function BasicTab({ store }: { store: Store }) {
             <td><Num label="인정 시간" max={24} step={0.5} value={l.hours} onChange={(v) => edit((c) => { c.settings.leaveTypes[i].hours = v!; })} /></td>
             <td><Check checked={l.countsAsOff} onChange={(b) => edit((c) => { c.settings.leaveTypes[i].countsAsOff = b; })}>포함</Check></td>
             <td><Check checked={s.pdf.leaveColumns.includes(l.id)} onChange={(b) => edit((c) => { const p = c.settings.pdf; p.leaveColumns = c.settings.leaveTypes.map((x) => x.id).filter((id) => (id === l.id ? b : p.leaveColumns.includes(id))); })}>표시</Check></td>
-            <td><button type="button" className="quiet" onClick={() => {
+            <td>{!l.oncall && <button type="button" className="quiet" onClick={() => {
               if (config.nurses.some((n) => n.longLeaves.some((x) => x.type === l.id) || Object.values(n.entries).some((e) => e.code === l.id))) { setError(`'${l.name}'을(를) 쓰는 근무자가 있어 삭제할 수 없습니다.`); return; }
               setError(''); edit((c) => { c.settings.leaveTypes.splice(i, 1); c.settings.pdf.leaveColumns = c.settings.pdf.leaveColumns.filter((x) => x !== l.id); });
-            }}>삭제</button></td>
+            }}>삭제</button>}</td>
           </tr>)}
         </tbody></table></div>
         {error && <p className="error">{error}</p>}

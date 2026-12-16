@@ -5,6 +5,7 @@ import { dayType, exportHolidays, holidayName, importHolidays, missingYears, tog
 import { inputErrors } from '../src/core/precheck.ts';
 import { compile } from '../src/core/problem.ts';
 import { assignSectors } from '../src/core/sectors.ts';
+import { parseAppData } from '../src/ui/store.ts';
 import { blocks, summarize } from '../src/core/summary.ts';
 
 const cells = (spec: Record<string, number>) => Object.entries(spec).flatMap(([c, n]) => Array.from({ length: n }, () => ({ c })));
@@ -53,6 +54,17 @@ describe('표의 묶음', () => {
     const show = (list: ReturnType<typeof mk>[]) => blocks(list, c.settings).map((b) => `${b.id}${b.name}`);
     expect(show([mk(1, 'no', ['P']), mk(1, 'yes'), mk(2), mk(1, 'yes'), mk(1), mk(2, 'train'), mk(1, 'no', ['P']), mk(3)])).toEqual(['0차지', '0차지', '0차지', '0차지', '1섹터 1', '2섹터 2', '2섹터 2', '3섹터 3']);
     expect(show([mk(1, 'no', ['P']), mk(2)])).toEqual(['0섹터 2', '0섹터 2']);
+    const boss = { ...mk(1, 'yes', ['P']), manager: true };
+    expect(show([boss, boss, mk(1, 'yes'), mk(1), mk(2)])).toEqual(['0관리자', '0관리자', '1차지', '2섹터 1', '3섹터 2']);
+    expect(show([boss, mk(1, 'no', ['P']), mk(2)])).toEqual(['0관리자', '1섹터 2', '1섹터 2']);
+  });
+  it('관리자와 당직이 없던 때의 자료를 불러온다', () => {
+    const old = JSON.parse(JSON.stringify({ version: 1, config: sampleConfig(), results: [], currentId: null }));
+    for (const n of old.config.nurses) delete n.manager;
+    old.config.settings.leaveTypes = old.config.settings.leaveTypes.filter((l: { oncall?: boolean }) => !l.oncall);
+    const c = parseAppData(old).config;
+    expect(c.nurses.filter((n) => n.manager).map((n) => n.title)).toEqual(['수간호사']);
+    expect(c.settings.leaveTypes.filter((l) => l.oncall)).toHaveLength(1);
   });
 });
 

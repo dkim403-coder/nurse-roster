@@ -178,6 +178,7 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
       if (need.charge) {
         const tr = new Expr();
         for (const n of p.trainOrder[t]) tr.plus(is(n, C + t, s));
+        lp.le(new Expr().plus(tr).plus(ch), need.charge + 1, R.chiefMax.mode, R.chiefMax.weight);
         lp.le(tr, 1, R.trainee.mode, R.trainee.weight);
       }
 

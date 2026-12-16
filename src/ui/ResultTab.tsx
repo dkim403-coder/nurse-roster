@@ -168,7 +168,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
         {selNurse && cell ? <>
           <b>{selNurse.name} {md(days[sel!.t])}</b>
           <span className="seg" role="group" aria-label="듀티">{[...s.duties.map((d) => d.id), OFF].map((c) => <button type="button" key={c} className={cell.c === c ? 'on' : ''} aria-pressed={cell.c === c} onClick={() => put(c)}>{cellLabel(c, s)}</button>)}</span>
-          <select aria-label="휴가" value={s.leaveTypes.some((l) => l.id === cell.c) ? cell.c : ''} onChange={(e) => e.target.value && put(e.target.value)}><option value="">휴가</option>{s.leaveTypes.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select>
+          <select aria-label="휴가" value={s.leaveTypes.some((l) => l.id === cell.c) ? cell.c : ''} onChange={(e) => e.target.value && put(e.target.value)}><option value="">{selNurse.manager ? '휴가·당직' : '휴가'}</option>{s.leaveTypes.filter((l) => !l.oncall || selNurse.manager).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select>
           {selDuty && <span className="seg" role="group" aria-label="섹터">{s.sectors.map((x, i) => { const k = sectorKind(selNurse, i + 1); return <button type="button" key={i} disabled={!k} title={k ? `${x} (${{ home: '본래', cover: '커버', exception: '예외' }[k.kind]})` : `${x} 배치 불가`} className={cell.s === i + 1 ? 'on' : ''} aria-pressed={cell.s === i + 1} onClick={() => write((r) => { r[sel!.n][sel!.t].s = i + 1; })}>{i + 1}</button>; })}</span>}
           {selShadow && <span className="badge">{p.training[p.index.get(sel!.n)!][sel!.t] ? '프리셉터 기간, ' : ''}인원에 세지 않음</span>}
           {p.novice[p.index.get(sel!.n)!][sel!.t] && <span className="badge">독립 초기</span>}
@@ -194,7 +194,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
                 <th className="who" scope="row" title={[groupOf(n, s), n.title, `본래 ${s.sectors[n.sector - 1]}`, n.charge === 'yes' ? '차지 가능' : n.charge === 'train' ? '차지 트레이닝' : ''].filter(Boolean).join(', ')}>{n.name}</th>
                 {cells.map((c, t) => {
                   const d = s.duties.find((x) => x.id === c.c), en = n.entries[days[t]], wish = en?.wish && en.code === c.c, mark = marks.get(`${n.id}|${days[t]}`);
-                  const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');
+                  const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', s.leaveTypes.some((l) => l.oncall && l.id === c.c) && 'oncall', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');
                   return <td key={t} className={cls} style={d && !wish ? { background: d.color } : undefined}>
                     <button type="button" data-k={`${n.id}|${t}`} tabIndex={sel ? (sel.n === n.id && sel.t === t ? 0 : -1) : i === 0 && t === 0 ? 0 : -1} aria-label={`${n.name} ${md(days[t])} ${c.c ? cellLabel(c.c, s) : '빈 칸'}${c.s ? ` 섹터 ${c.s}` : ''}${c.r ? ` ${ROLE[c.r]}` : ''}${p.shadow[i][t] && d ? (p.training[i][t] ? ' 프리셉터 기간' : ' 인원 제외') : ''}${p.novice[i][t] && d ? ' 독립 초기' : ''}${c.lock ? ' 고정됨' : ''}`} onClick={() => setSel({ n: n.id, t })}>
                       {c.c ? cellLabel(c.c, s) : '?'}</button></td>;
@@ -228,8 +228,9 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           })}
         </aside>
       </div>
-      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 굵은 선은 위에서부터 차지, 섹터 1, 섹터 2 순의 묶음입니다. 날짜에 마우스를 올리면 그날 차지와 자리 순서가 나옵니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
+      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 굵은 선은 위에서부터 관리자, 차지, 섹터 1, 섹터 2 순의 묶음입니다. 날짜에 마우스를 올리면 그날 차지와 자리 순서가 나옵니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
       {tip && days[tip.t] && <DayTip box={tip.box} title={[md(days[tip.t]), holidayName(days[tip.t], s.holidayOverrides), s.memos[days[tip.t]]].filter(Boolean).join(' / ')}
+        oncall={p.nurses.filter((n) => s.leaveTypes.some((l) => l.oncall && l.id === row(n.id)[tip.t]?.c)).map((n) => n.name)}
         duties={base.map((d) => ({ name: d.name, color: d.color, list: lineup(p, tip.t, p.dutyIds.indexOf(d.id) + 1, (n) => row(p.nurses[n].id)[tip.t] ?? { c: '' }) }))} />}
       {pdf && <PdfDialog store={store} cfg={cfg} result={result} hard={report.hard} onClose={() => setPdf(false)} />}
     </Section>
@@ -237,12 +238,13 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
 }
 
 /** 그날 듀티마다 누가 어느 자리인지 보여주는 상자. 아래 자리가 모자라면 날짜 위쪽에 띄운다. */
-function DayTip({ box, title, duties }: { box: DOMRect; title: string; duties: { name: string; color: string; list: { label: string; name: string }[] }[] }) {
+function DayTip({ box, title, oncall, duties }: { box: DOMRect; title: string; oncall: string[]; duties: { name: string; color: string; list: { label: string; name: string }[] }[] }) {
   const up = box.bottom > window.innerHeight * 0.6;
   return <div id="day-tip" role="tooltip" className="daytip" style={{ left: `clamp(8px, ${box.left}px, calc(100vw - ${duties.length * 160 + 40}px))`, ...(up ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 30 }) }}>
     <b>{title}</b>
     <div>{duties.map((d) => <section key={d.name}><h4 style={{ background: d.color }}>{d.name}</h4>
       {d.list.length ? <dl>{d.list.map((x, i) => <div key={i}><dt>{x.label}</dt><dd>{x.name}</dd></div>)}</dl> : <p className="muted">근무자 없음</p>}</section>)}</div>
+    {oncall.length > 0 && <p><span className="muted">당직</span> <b>{oncall.join(', ')}</b></p>}
   </div>;
 }
 const ROLE = { C: '차지', S: '서브차지', T: '트레이닝 차지' } as const;

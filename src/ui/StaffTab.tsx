@@ -47,6 +47,7 @@ export function StaffTab({ store }: { store: Store }) {
         </tbody></table></div>
         {known.length > 1 && <p className="hint">지금 설정에서 한 사람의 예상 OFF: {known.slice().sort((a, b) => a.i - b.i).map(({ x, i }) => `${s.sectors[i]} 약 ${x.toFixed(1)}개`).join(', ')}</p>}
         {known.length > 1 && high.x - low.x > 1.5 && <p className="warn">{s.sectors[low.i]}의 OFF가 {s.sectors[high.i]}보다 약 {(high.x - low.x).toFixed(1)}개 적게 나옵니다. {s.sectors[low.i]}에 필요한 자리가 근무자 수에 비해 많고, 하위 섹터 사람은 그 자리를 대신할 수 없기 때문입니다. {s.sectors[low.i]}의 필요 인원을 줄이거나, 하위 섹터 근무자에게 예외 섹터를 지정하면 차이가 줄어듭니다.</p>}
+        {plan && seats.length > 0 && plan.upper.chiefs > ideal + 0.05 && <p className="warn">차지 가능자(트레이닝 포함)가 근무마다 평균 {plan.upper.chiefs.toFixed(1)}명이라 차지와 서브 {ideal.toFixed(ideal % 1 ? 1 : 0)}자리보다 많습니다. 그래서 차지 가능자가 3번 아래 자리로 가는 날이 생깁니다. 차지를 실제로 보지 않는 사람은 근무자 관리에서 차지를 '불가'로 바꾸면 줄어듭니다.</p>}
         {plan && plan.upper.mean < ideal - 0.05 && <p className="warn">차지와 서브를 볼 사람(차지 가능자와 {s.sectors[0]})이 근무마다 평균 {plan.upper.mean.toFixed(1)}명이라, 필요한 {ideal.toFixed(ideal % 1 ? 1 : 0)}명보다 적습니다. 그래서 {s.sectors[1]} 이하 사람이 서브를 보는 날이 생깁니다. {s.sectors[0]} 근무자를 늘리거나, 서브를 볼 수 있는 사람에게 예외 섹터로 {s.sectors[0]}을 지정하면 줄어듭니다.</p>}
       </Section>
     </>

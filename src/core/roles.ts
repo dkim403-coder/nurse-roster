@@ -14,10 +14,13 @@ export function pickRoles(p: Problem, t: number, k: number, on: (n: number) => b
   return trainee >= 0 ? { seats: tops.slice(1), trainee, mentor: tops[0] } : { seats: tops, trainee: -1, mentor: -1 };
 }
 
-/** 차지 자리를 뺀 사람 중 서브를 볼 사람: 섹터 1 자리, 본래 섹터 1(또는 예외), 섹터 순으로 목록 맨 위 */
-function pickSub(p: Problem, rest: number[], cell: (n: number) => Cell): number | undefined {
-  const rank = (n: number) => (cell(n).s === 1 ? 0 : p.upper.has[n] ? 1 : 1 + p.nurses[n].sector);
-  return [...rest].sort((a, b) => rank(a) - rank(b) || a - b)[0];
+/** 상위 인원부터: 본래 섹터가 위인 사람, 같은 섹터면 목록에서 위인 사람. 그날 어느 섹터를 커버하는지는 보지 않는다 */
+const senior = (p: Problem) => (a: number, b: number) => p.nurses[a].sector - p.nurses[b].sector || a - b;
+
+/** 차지 자리를 뺀 사람 중 서브를 볼 사람: 차지 가능자, 섹터 1, 예외 섹터 1, 나머지 순으로 맨 위 */
+function pickSub(p: Problem, rest: number[]): number | undefined {
+  const rank = (n: number) => (p.nurses[n].charge === 'yes' ? 0 : p.nurses[n].sector === 1 ? 1 : p.upper.has[n] ? 2 : 3), by = senior(p);
+  return [...rest].sort((a, b) => rank(a) - rank(b) || by(a, b))[0];
 }
 
 /** 섹터가 정해진 근무조에 역할 표시를 붙인다. */
@@ -35,18 +38,17 @@ export function markRoles(p: Problem, t: number, k: number, cell: (n: number) =>
     if (trainee >= 0) { delete cell(trainee).s; cell(mentor).s = 1; }
     for (const n of who) if (!cell(n).s && cell(n).r !== 'C' && cell(n).r !== 'T') cell(n).s = p.nurses[n].sector;
   }
-  if (trainee < 0 && seats.length) { const sub = pickSub(p, who.filter((n) => !cell(n).r), cell); if (sub !== undefined) cell(sub).r = 'S'; }
+  if (trainee < 0 && seats.length) { const sub = pickSub(p, who.filter((n) => !cell(n).r)); if (sub !== undefined) cell(sub).r = 'S'; }
 }
 
 /**
- * 한 근무조를 자리 순서대로 적는다: 차지, 서브, 그다음은 섹터 순서로 3, 4, …
- * 차지 트레이닝이면 트레이닝 받는 사람이 차지, 원래 차지가 서브다. 서브 표시가 없는 예전 근무표는 같은 기준으로 골라 적는다. 인원에 세지 않는 사람은 맨 뒤에 따로 적는다.
+ * 한 근무조를 자리 순서대로 적는다: 차지, 서브, 그다음은 상위 인원부터 3, 4, …
+ * 차지 트레이닝이면 트레이닝 받는 사람이 차지, 원래 차지가 서브다. 인원에 세지 않는 사람은 맨 뒤에 따로 적는다.
  */
 export function lineup(p: Problem, t: number, k: number, cell: (n: number) => Cell): { label: string; name: string }[] {
   const all = p.nurses.map((_, n) => n).filter((n) => cell(n).c === p.dutyIds[k - 1]), who = all.filter((n) => !p.shadow[n][t]);
-  const led = who.some((n) => cell(n).r), sub = !led || who.some((n) => cell(n).r === 'S') ? undefined : pickSub(p, who.filter((n) => !cell(n).r), cell);
-  const rank = (n: number) => (n === sub ? 2 : ({ T: 0, C: 1, S: 2 })[cell(n).r!] ?? 3);
-  who.sort((a, b) => rank(a) - rank(b) || (cell(a).s ?? 99) - (cell(b).s ?? 99) || a - b);
+  const rank = (n: number) => ({ T: 0, C: 1, S: 2 })[cell(n).r!] ?? 3, by = senior(p);
+  who.sort((a, b) => rank(a) - rank(b) || by(a, b));
   const top = who.filter((n) => rank(n) < 2).length;
   return [
     ...who.map((n, i) => ({ label: i < top ? '차지' : top && i === top ? '서브' : `${i + 1}`, name: p.nurses[n].name })),
@@ -54,13 +56,19 @@ export function lineup(p: Problem, t: number, k: number, cell: (n: number) => Ce
   ];
 }
 
-/** 역할이 없던 때 저장한 근무표에 역할을 채운다. */
+/** 저장한 근무표에 빠진 역할을 채우고, 트레이닝이 없는 근무조의 서브는 지금 기준으로 다시 정한다. */
 export function ensureRoles(p: Problem, roster: Roster): Roster {
   const out = structuredClone(roster);
   for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) {
     if (!p.need[t][k]?.charge) continue;
     const cells = p.nurses.map((n) => out[n.id]?.[t] ?? { c: '' });
-    if (!cells.some((c) => c.c === p.dutyIds[k - 1] && c.r)) markRoles(p, t, k, (n) => cells[n]);
+    const who = p.nurses.map((_, n) => n).filter((n) => cells[n].c === p.dutyIds[k - 1] && !p.shadow[n][t]);
+    if (!who.some((n) => cells[n].r)) markRoles(p, t, k, (n) => cells[n]);
+    else if (!who.some((n) => cells[n].r === 'T')) {
+      for (const n of who) if (cells[n].r === 'S') delete cells[n].r;
+      const sub = pickSub(p, who.filter((n) => !cells[n].r));
+      if (sub !== undefined) cells[sub].r = 'S';
+    }
   }
   return out;
 }

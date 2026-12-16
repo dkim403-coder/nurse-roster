@@ -51,7 +51,12 @@ export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
     if (!need) continue;
     const r = pickRoles(p, t, k, (i) => x[i][C + t] === k);
     const who = p.nurses.map((_, i) => i).filter((i) => x[i][C + t] === k && !p.shadow[i][t] && !(p.separate && (r.seats.includes(i) || i === r.trainee || i === r.mentor)));
-    const { sector } = assignSectors(who.map((i) => sectorCosts(p, i, t)), sectorNeed(p, t, k, r.mentor >= 0), shortCost(p), sectorNeed(p, t, k, r.mentor >= 0, p.goal[t][k]), evenCost(p));
+    const costs = who.map((i) => sectorCosts(p, i, t));
+    const { sector } = assignSectors(costs, sectorNeed(p, t, k, r.mentor >= 0), shortCost(p), sectorNeed(p, t, k, r.mentor >= 0, p.goal[t][k]), evenCost(p));
+    // 조건이 같은 사람끼리는 누가 어디로 가도 벌점이 같으므로 목록에서 위인 사람이 상위 섹터를 맡는다
+    const alike = new Map<string, number[]>();
+    costs.forEach((c, j) => { const key = c.join(); alike.set(key, [...alike.get(key) ?? [], j]); });
+    for (const js of alike.values()) { const seats = js.map((j) => sector[j]).sort((a, b) => a - b); js.forEach((j, q) => { sector[j] = seats[q]; }); }
     who.forEach((i, j) => { out[p.nurses[i].id][t].s = sector[j]; });
     markRoles(p, t, k, (i) => out[p.nurses[i].id][t]);
   }

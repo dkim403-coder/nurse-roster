@@ -39,7 +39,7 @@ export interface Problem {
   /** 차지 가능자와 나머지 섹터별 사람이 근무조마다 고르게 섞이도록 하는 묶음. range[d][상태]=[최소, 최대] */
   crews: { name: string; has: boolean[]; range: ([number, number] | null)[][] }[];
   /** 차지 바로 아래 서브 자리를 볼 수 있는 사람(차지 가능자, 섹터 1, 예외 섹터 1)과 차지까지 합쳐 필요한 수 [d][상태]. 0=보지 않음 */
-  upper: { has: boolean[]; want: number[][]; /** 근무조마다 평균 몇 명이 나올 수 있는지 */ mean: number };
+  upper: { has: boolean[]; want: number[][]; /** 근무조마다 평균 몇 명이 나올 수 있는지 */ mean: number; /** 그중 차지 가능자와 트레이닝 중인 사람의 평균 */ chiefs: number };
   /** [섹터] 지금 설정에서 고르게 나눴을 때의 평균 OFF 수. 상위 섹터 일을 하위가 대신할 수 없어 생기는 차이가 들어 있다 */
   sectorOff: (number | null)[];
   /** 전체를 고르게 나눴을 때 한 사람이 가질 OFF 수의 범위. 비교하지 않는 사람은 null */
@@ -308,8 +308,8 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
       })) }));
     const has = nurses.map((n, i) => canBase[i] && (n.charge !== 'no' || n.sector === 1 || n.exceptions.includes(1)));
     const want = days.map((_, t) => Array.from({ length: S + 1 }, (_x, k) => { const n = needOf[t][k]; return n && n.charge > 0 && n.base > n.charge && s.sectors.length > 1 ? n.charge + 1 : 0; }));
-    const seats = want.flatMap((r, t) => r.flatMap((w, k) => (w ? [mean(t, k, has)] : [])));
-    return { crews, upper: { has, want, mean: seats.length ? seats.reduce((a, b) => a + b, 0) / seats.length : 0 } };
+    const average = (who: boolean[]) => { const v = want.flatMap((r, t) => r.flatMap((w, k) => (w ? [mean(t, k, who)] : []))); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
+    return { crews, upper: { has, want, mean: average(has), chiefs: average(nurses.map((n, i) => canBase[i] && n.charge !== 'no')) } };
   }
   const rotating = pool.filter((i) => bases.every((k) => allowed[i][k]));
 

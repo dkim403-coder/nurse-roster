@@ -10,13 +10,13 @@ export interface Duty {
   color: string; custom: boolean;
 }
 
-export interface LeaveType { id: string; name: string; label: string; hours: number; countsAsOff: boolean }
+export interface LeaveType { id: string; name: string; label: string; hours: number; countsAsOff: boolean; /** 관리자에게만 넣는 당직 근무. 시간만 더하고 듀티 인원과 연속 근무에는 세지 않는다 */ oncall?: boolean }
 
 export type DayType = 'weekday' | 'weekend' | 'holiday';
 export interface StaffNeed { min: number; /** 평소에 맞추는 기본 인원 */ base: number; /** 비우면 기본 인원이 상한 */ max: number | null; /** 꼭 있어야 하는 차지 인원 */ charge: number; /** 섹터별 필요 인원 */ sectors: number[] }
 
 export const RULE_KEYS = [
-  'staffing', 'sectorNeed', 'sectorEven', 'crewEven', 'subSeat', 'sectorCover', 'sectorException', 'charge', 'trainee', 'noviceMax', 'noviceOver', 'noviceOff', 'staffBase', 'offGoal', 'offEven', 'fairOff', 'offGap', 'dutyMix', 'maxConsecDuty', 'maxConsecTotal',
+  'staffing', 'sectorNeed', 'sectorEven', 'crewEven', 'subSeat', 'chiefMax', 'sectorCover', 'sectorException', 'charge', 'trainee', 'noviceMax', 'noviceOver', 'noviceOff', 'staffBase', 'offGoal', 'offEven', 'fairOff', 'offGap', 'dutyMix', 'maxConsecDuty', 'maxConsecTotal',
   'transition', 'minRest', 'nightOff', 'pattern', 'workdays', 'fairNight', 'fairWeekend', 'fairHoliday',
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
@@ -80,6 +80,8 @@ export interface Preceptor { id: string; from: string; to: string; mode: 'hard' 
 export interface Nurse {
   id: string;
   group: string;
+  /** 관리자(여러 명 가능). 표에서 따로 묶고 당직 근무를 넣을 수 있다 */
+  manager: boolean;
   title: string;
   name: string;
   sector: number; // 1부터

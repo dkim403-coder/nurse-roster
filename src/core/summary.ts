@@ -21,14 +21,14 @@ export const groupOf = (n: Pick<Nurse, 'group'>, s: Pick<Settings, 'groups'>) =>
 
 /**
  * 표에서 굵은 선으로 묶는 칸막이. 같은 번호끼리 한 묶음이고 이름은 묶음의 이름이다.
- * 맨 위부터 마지막 차지 가능자까지가 차지 묶음(사이에 낀 사람도 포함), 그 아래는 본래 섹터가 바뀔 때마다 나눈다. 상근은 앞 묶음에 넣는다.
+ * 관리자는 따로 묶는다. 나머지는 맨 위부터 마지막 차지 가능자까지가 차지 묶음(사이에 낀 사람도 포함), 그 아래는 본래 섹터가 바뀔 때마다 나눈다. 관리자가 아닌 상근은 이웃 묶음에 넣는다.
  */
 export function blocks(nurses: Nurse[], s: Pick<Settings, 'duties' | 'sectors'>): { id: number; name: string }[] {
-  const last = nurses.findLastIndex((n) => n.charge === 'yes'), office = (n: Nurse) => n.allowed.length > 0 && n.allowed.every((c) => s.duties.find((d) => d.id === c)?.custom);
+  const last = nurses.findLastIndex((n) => n.charge === 'yes' && !n.manager), office = (n: Nurse) => n.allowed.length > 0 && n.allowed.every((c) => s.duties.find((d) => d.id === c)?.custom);
   const out: { id: number; name: string }[] = [];
   nurses.forEach((n, i) => {
-    const prev = out[i - 1], lead = office(n) && !prev ? nurses.find((x) => !office(x)) ?? n : n;
-    const name = i <= last ? '차지' : office(n) && prev ? prev.name : s.sectors[lead.sector - 1] ?? '';
+    const prev = out[i - 1], lead = office(n) ? nurses.slice(i).find((x) => !office(x) && !x.manager) ?? n : n;
+    const name = n.manager ? '관리자' : i <= last ? '차지' : office(n) && prev && !nurses[i - 1].manager ? prev.name : s.sectors[lead.sector - 1] ?? '';
     out.push(prev && prev.name === name ? prev : { id: (prev?.id ?? -1) + 1, name });
   });
   return out;
