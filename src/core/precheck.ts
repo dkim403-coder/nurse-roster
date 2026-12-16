@@ -1,0 +1,68 @@
+import { md, range } from './dates.ts';
+import type { Problem } from './problem.ts';
+import { sectorKind } from './problem.ts';
+import type { Config } from './types.ts';
+import { OFF } from './types.ts';
+
+/** 입력만 보고 알 수 있는 오류. 하나라도 있으면 생성하지 않는다. */
+export function inputErrors(cfg: Config): string[] {
+  const s = cfg.settings, out: string[] = [];
+  const days = range(s.start, s.end);
+  if (!days.length) return ['근무표 시작일과 종료일을 확인하세요.'];
+  if (days.length > 92) return ['근무표 기간은 92일까지 설정할 수 있습니다.'];
+  if (!cfg.nurses.length) return ['근무자가 없습니다.'];
+  for (const d of s.duties.filter((x) => !x.custom)) for (const [ty, label] of [['weekday', '평일'], ['weekend', '주말'], ['holiday', '공휴일']] as const) {
+    const n = s.needs[d.id]?.[ty];
+    if (!n) { out.push(`${d.name} ${label} 인원이 설정되지 않았습니다.`); continue; }
+    const sum = n.sectors.reduce((a, b) => a + b, 0);
+    if (n.min > n.max) out.push(`${d.name} ${label}: 최소 인원(${n.min})이 최대 인원(${n.max})보다 많습니다.`);
+    if (sum > n.max) out.push(`${d.name} ${label}: 섹터 필요 인원 합(${sum})이 최대 인원(${n.max})보다 많습니다.`);
+  }
+  for (const n of cfg.nurses) {
+    const w = days.filter((d) => n.entries[d]?.wish && n.entries[d].code === OFF).length;
+    if (w > s.constraints.wishOffCap) out.push(`${n.name}: 희망 오프 ${w}개가 상한(${s.constraints.wishOffCap}개)을 넘습니다.`);
+    if (n.minDays != null && n.maxDays != null && n.minDays > n.maxDays) out.push(`${n.name}: 최소 근무일수가 최대보다 많습니다.`);
+    if (n.sector > s.sectors.length) out.push(`${n.name}: 본래 섹터 ${n.sector}이(가) 없는 섹터입니다.`);
+  }
+  return out;
+}
+
+/** 해가 없을 때 원인을 좁히기 위한 수급 분석. 확실히 모자란 날과 사람만 적는다. */
+export function capacityIssues(p: Problem): string[] {
+  const s = p.cfg.settings, R = s.constraints.rules, out: string[] = [];
+  const free = (n: number, t: number, k: number) => (p.fixed[n][t] === -1 ? p.allowed[n][k] : p.fixed[n][t] === k);
+  for (let t = 0; t < p.T; t++) {
+    const off = p.nurses.filter((_, n) => p.fixed[n][t] === 0).map((n) => n.name);
+    const who = off.length ? ` 이날 쉬는 사람: ${off.join(', ')}` : '';
+    let need = 0;
+    const any = new Set<number>();
+    for (let k = 1; k <= p.S; k++) {
+      const nd = p.need[t][k];
+      if (!nd) continue;
+      const av = p.nurses.map((_, n) => n).filter((n) => free(n, t, k));
+      av.forEach((n) => any.add(n));
+      need += nd.min;
+      const name = s.duties[k - 1].name;
+      if (R.staffing.mode === 'hard' && av.length < nd.min) out.push(`${md(p.days[t])} ${name}: 가능 인원 ${av.length}명 < 최소 ${nd.min}명.${who}`);
+      if (R.charge.mode === 'hard' && nd.min > 0 && !av.some((n) => p.nurses[n].charge)) out.push(`${md(p.days[t])} ${name}: 근무할 수 있는 차지가 없습니다.${who}`);
+      if (R.sectorNeed.mode === 'hard') for (let x = 1; x <= p.K; x++) {
+        const c = av.filter((n) => sectorKind(p.nurses[n], x)).length, w = nd.sectors[x - 1] ?? 0;
+        if (c < w) out.push(`${md(p.days[t])} ${name} ${s.sectors[x - 1]}: 배치 가능 ${c}명 < 필요 ${w}명.${who}`);
+      }
+    }
+    if (R.staffing.mode === 'hard' && any.size < need) out.push(`${md(p.days[t])}: 근무 가능 인원 ${any.size}명 < 모든 듀티의 최소 합 ${need}명.${who}`);
+  }
+  if (R.workdays.mode === 'hard' && R.staffing.mode === 'hard') {
+    let sup = 0, dem = 0;
+    p.nurses.forEach((n, i) => {
+      if (!p.base.some((b, k) => b && p.allowed[i][k])) return;
+      const open = Array.from(p.fixed[i]).filter((f) => f !== 0).length;
+      sup += Math.min(open, n.maxDays ?? Infinity, n.partTimeMax ?? Infinity);
+      if (n.minDays != null && open < n.minDays) out.push(`${n.name}: 근무 가능한 날 ${open}일 < 최소 근무일수 ${n.minDays}일`);
+    });
+    for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) dem += p.need[t][k]?.min ?? 0;
+    if (sup < dem) out.push(`기간 전체: 최대 근무일수 합 ${sup}일 < 필요한 근무 ${dem}일`);
+  }
+  return out;
+}
+

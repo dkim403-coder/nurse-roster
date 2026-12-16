@@ -1,0 +1,245 @@
+import { md } from './dates.ts';
+import type { Problem } from './problem.ts';
+import { C, REST, covers, sectorKind, weekStatus } from './problem.ts';
+import { HARD } from './sectors.ts';
+import type { ItemWeightKey, Roster, RuleKey, Violation } from './types.ts';
+import { OFF } from './types.ts';
+
+export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty', string> = {
+  staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
+  charge: '차지 배치', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
+  minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
+  fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
+  mentor: '동반 지정', avoid: '기피 쌍', wish: '희망 오프·휴가', weekly: '주간 갯수',
+  fixedDuty: '고정 듀티', partTime: '파트타임 최대 근무', leave: '확정 휴가·오프', sectorBan: '배치 불가 섹터',
+  wishCap: '희망 오프 상한', empty: '빈 칸',
+};
+
+/** 위반 하나를 받는다. cost는 단위 위반의 비용이고 message는 보고서를 만들 때만 계산한다. */
+export type Sink = (rule: keyof typeof LABEL, hard: boolean, weight: number, count: number, nurses: number[], days: number[], message: () => string) => void;
+
+/** 근무자 한 명의 행 비용. r은 길이 C+T의 상태 배열, off는 쉬는 날의 OFF 집계 여부. */
+export function rowCost(p: Problem, n: number, r: Int8Array, off: Uint8Array, sink?: Sink): number {
+  const c = p.cfg.settings.constraints, R = c.rules, N = p.nurses[n], T = p.T, end = C + T;
+  let cost = 0;
+  const hit = (rule: keyof typeof LABEL, mode: string, w: number, count: number, days: () => number[], msg: () => string) => {
+    if (mode === 'off' || count <= 0) return;
+    const hard = mode === 'hard';
+    cost += count * (hard ? HARD : w);
+    sink?.(rule, hard, w, count, [n], days(), msg);
+  };
+  const span = (a: number, b: number) => () => Array.from({ length: b - a + 1 }, (_, i) => a + i - C).filter((x) => x >= 0);
+  const short = (s: number) => (s ? p.cfg.settings.duties[s - 1].short : 'OFF');
+
+  // 연속 근무
+  for (let i = 0; i < end; ) {
+    const s = r[i];
+    let j = i;
+    while (j + 1 < end && r[j + 1] === s) j++;
+    const M = p.maxDuty[s];
+    if (s && M) {
+      const over = j - Math.max(i + M, C) + 1;
+      if (over > 0) { const a = i, b = j; hit('maxConsecDuty', R.maxConsecDuty.mode, R.maxConsecDuty.weight, over, span(a, b), () => `${short(s)} ${b - a + 1}일 연속 (최대 ${M}일)`); }
+    }
+    i = j + 1;
+  }
+  if (c.maxConsecTotal) for (let i = 0; i < end; ) {
+    if (!r[i]) { i++; continue; }
+    let j = i;
+    while (j + 1 < end && r[j + 1]) j++;
+    const over = j - Math.max(i + c.maxConsecTotal, C) + 1;
+    if (over > 0) { const a = i, b = j; hit('maxConsecTotal', R.maxConsecTotal.mode, R.maxConsecTotal.weight, over, span(a, b), () => `오프 없이 ${b - a + 1}일 연속 근무 (최대 ${c.maxConsecTotal}일)`); }
+    i = j + 1;
+  }
+
+  for (let i = C - 2; i < end; i++) {
+    const a = r[i];
+    if (!a) continue;
+    const b = i + 1 < end ? r[i + 1] : 0;
+    if (b && i + 1 >= C) {
+      if (p.badNext[a][b]) hit('transition', R.transition.mode, R.transition.weight, 1, span(i, i + 1), () => `${short(a)} 다음 날 ${short(b)}`);
+      if (p.badRest[0][a][b]) hit('minRest', R.minRest.mode, R.minRest.weight, 1, span(i, i + 1), () => `${short(a)} 후 ${short(b)}까지 휴식 ${c.minRestHours}시간 미만`);
+    }
+    if (!b && i + 2 < end && i + 2 >= C && r[i + 2] && p.badRest[1][a][r[i + 2]])
+      hit('minRest', R.minRest.mode, R.minRest.weight, 1, span(i, i + 2), () => `${short(a)} 후 ${short(r[i + 2])}까지 휴식 ${c.minRestHours}시간 미만`);
+  }
+
+  // 나이트 블록이 끝난 뒤의 오프
+  if (c.nightOffDays && p.night > 0 && R.nightOff.mode !== 'off') for (let i = 0; i + 1 < end; i++) {
+    if (r[i] !== p.night || r[i + 1] === p.night) continue;
+    let worked = 0;
+    for (let j = 1; j <= c.nightOffDays && i + j < end; j++) if (i + j >= C && r[i + j]) worked++;
+    if (worked) hit('nightOff', R.nightOff.mode, R.nightOff.weight, worked, span(i, Math.min(end - 1, i + c.nightOffDays)), () => `나이트 후 연속 오프 ${c.nightOffDays}일을 채우지 못함`);
+  }
+
+  if (R.pattern.mode !== 'off') for (const pt of p.patterns) for (let i = Math.max(0, C - pt.length + 1); i + pt.length <= end; i++) {
+    let ok = true;
+    for (let j = 0; j < pt.length; j++) if (r[i + j] !== pt[j]) { ok = false; break; }
+    if (ok) hit('pattern', 'soft', R.pattern.weight, 1, span(i, i + pt.length - 1), () => `${pt.map(short).join('-')} 패턴`);
+  }
+
+  // 희망·확정 오프, 배정 가능 듀티
+  let worked = 0;
+  for (let t = 0; t < T; t++) {
+    const s = r[C + t];
+    if (!s) continue;
+    worked++;
+    if (!p.allowed[n][s]) hit('fixedDuty', 'hard', 0, 1, () => [t], () => `배정할 수 없는 듀티 ${short(s)}`);
+    const d = p.days[t];
+    if (covers(N.longLeaves, d)) { hit('leave', 'hard', 0, 1, () => [t], () => '장기휴가 중 근무'); continue; }
+    const e = N.entries[d];
+    if (!e) continue;
+    if (e.wish) hit('wish', e.mode ?? N.wishMode, c.weights.wish, 1, () => [t], () => '희망한 날에 근무');
+    else hit('leave', 'hard', 0, 1, () => [t], () => '확정된 오프·휴가일에 근무');
+  }
+
+  if (N.weekly.length) for (const w of p.weeks) {
+    const full = weekStatus(p, n, w) === 'full';
+    for (const it of N.weekly) {
+      if (!full && it.op !== 'max') continue;
+      const code = it.code === OFF ? REST : p.dutyIds.indexOf(it.code) + 1;
+      if (it.code !== OFF && !code) continue;
+      let k = 0;
+      for (let t = Math.max(w.from, -C); t <= w.to && t < T; t++)
+        if (r[C + t] === code && (code || off[C + t])) k++;
+      const diff = it.op === 'min' ? it.count - k : it.op === 'max' ? k - it.count : Math.abs(k - it.count);
+      const name = it.code === OFF ? 'OFF' : short(code);
+      hit('weekly', it.mode, c.weights.weekly, diff, span(Math.max(w.from + C, 0), Math.min(w.to, T - 1) + C), () =>
+        `주간 ${name} ${k}개 (기준 ${it.count}개 ${{ min: '이상', max: '이하', exact: '정확히' }[it.op]})`);
+    }
+  }
+
+  if (N.minDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, N.minDays - worked, () => [], () => `근무 ${worked}일 (최소 ${N.minDays}일)`);
+  if (N.maxDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, worked - N.maxDays, () => [], () => `근무 ${worked}일 (최대 ${N.maxDays}일)`);
+  if (N.partTimeMax != null) hit('partTime', 'hard', 0, worked - N.partTimeMax, () => [], () => `근무 ${worked}일 (파트타임 최대 ${N.partTimeMax}일)`);
+  return cost;
+}
+
+/** 하루치 비용(섹터 제외): 인원, 차지, 동반, 기피. state(n)은 그날의 상태. */
+export function dayCost(p: Problem, t: number, state: (n: number) => number, sink?: Sink): number {
+  const c = p.cfg.settings.constraints, R = c.rules;
+  let cost = 0;
+  const hit = (rule: keyof typeof LABEL, mode: string, w: number, count: number, ns: number[], msg: () => string) => {
+    if (mode === 'off' || count <= 0) return;
+    cost += count * (mode === 'hard' ? HARD : w);
+    sink?.(rule, mode === 'hard', w, count, ns, [t], msg);
+  };
+  const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1);
+  for (let n = 0; n < p.nurses.length; n++) { const s = state(n); cnt[s]++; if (p.nurses[n].charge) ch[s]++; }
+  for (let s = 1; s <= p.S; s++) {
+    const need = p.need[t][s];
+    if (!need) continue;
+    const name = p.cfg.settings.duties[s - 1].short, k = cnt[s];
+    hit('staffing', R.staffing.mode, R.staffing.weight, need.min - k, [], () => `${name} ${k}명 (최소 ${need.min}명)`);
+    hit('staffing', R.staffing.mode, R.staffing.weight, k - need.max, [], () => `${name} ${k}명 (최대 ${need.max}명)`);
+    if ((k > 0 || need.min > 0) && !ch[s]) hit('charge', R.charge.mode, R.charge.weight, 1, [], () => `${name} 차지 가능자 없음`);
+  }
+  for (const m of p.mentors) {
+    const s = state(m.a);
+    if (s && state(m.b) !== s) hit('mentor', m.hard ? 'hard' : 'soft', c.weights.mentor, 1, [m.a, m.b], () => '신규와 선임이 같은 듀티가 아님');
+  }
+  for (const m of p.avoids) {
+    const s = state(m.a);
+    if (s && state(m.b) === s) hit('avoid', m.hard ? 'hard' : 'soft', c.weights.avoid, 1, [m.a, m.b], () => `같은 ${p.cfg.settings.duties[s - 1].short} 근무에 배치됨`);
+  }
+  return cost;
+}
+
+export const FAIR = ['night', 'weekend', 'holiday'] as const;
+export type FairKey = (typeof FAIR)[number];
+const FAIR_RULE = { night: 'fairNight', weekend: 'fairWeekend', holiday: 'fairHoliday' } as const;
+export const fairRule = (p: Problem, k: FairKey) => p.cfg.settings.constraints.rules[FAIR_RULE[k]];
+
+/** t일에 상태 s인 것이 공정성 항목 k에 세어지는지 */
+export function fairHit(p: Problem, k: FairKey, t: number, s: number): boolean {
+  if (!s) return false;
+  if (k === 'night') return s === p.night;
+  if (k === 'holiday') return p.types[t] === 'holiday';
+  return isWeekend(p, t);
+}
+const isWeekend = (p: Problem, t: number) => { const w = new Date(p.days[t] + 'T00:00:00Z').getUTCDay(); return w === 0 || w === 6; };
+
+/** 편차 1까지는 나누어떨어지지 않아 생길 수 있으므로, 그보다 큰 만큼만 벌점을 준다. */
+export function fairCost(p: Problem, k: FairKey, count: (n: number) => number, sink?: Sink): number {
+  const rule = fairRule(p, k), pool = p.pools[k];
+  if (rule.mode === 'off' || pool.length < 2) return 0;
+  let lo = pool[0], hi = pool[0];
+  for (const n of pool) { if (count(n) < count(lo)) lo = n; if (count(n) > count(hi)) hi = n; }
+  const gap = count(hi) - count(lo) - 1;
+  if (gap <= 0) return 0;
+  const hard = rule.mode === 'hard';
+  sink?.(FAIR_RULE[k], hard, rule.weight, gap, [hi, lo], [], () => `최다 ${count(hi)}회, 최소 ${count(lo)}회`);
+  return gap * (hard ? HARD : rule.weight);
+}
+
+export interface Report { violations: Violation[]; hard: number; penalty: number }
+
+/** 근무표를 받아 위반 목록을 돌려준다. 생성 결과와 직접 수정한 표에 똑같이 쓴다. */
+export function check(p: Problem, roster: Roster): Report {
+  const violations: Violation[] = [];
+  const s = p.cfg.settings, R = s.constraints.rules;
+  const sink: Sink = (rule, hard, weight, count, nurses, days, message) => violations.push({
+    rule, label: LABEL[rule], hard, count, penalty: hard ? 0 : count * weight,
+    nurses: nurses.map((n) => p.nurses[n].id), dates: days.map((d) => p.days[d]), message: message(),
+  });
+  const cells = p.nurses.map((n) => Array.from({ length: p.T }, (_, t) => roster[n.id]?.[t] ?? { c: '' }));
+  const offLeave = new Set(s.leaveTypes.filter((l) => l.countsAsOff).map((l) => l.id));
+  const rows = cells.map((row, n) => {
+    const r = new Int8Array(C + p.T), off = new Uint8Array(C + p.T);
+    r.set(p.carry[n]); off.set(p.carryOff[n]);
+    row.forEach((c, t) => { r[C + t] = p.dutyIds.indexOf(c.c) + 1; off[C + t] = c.c === OFF || offLeave.has(c.c) ? 1 : 0; });
+    return { r, off };
+  });
+
+  rows.forEach(({ r, off }, n) => {
+    rowCost(p, n, r, off, sink);
+    const empty = cells[n].flatMap((c, t) => (c.c ? [] : [t]));
+    if (empty.length) sink('empty', true, 0, empty.length, [n], empty, () => `배정되지 않은 칸 ${empty.length}개`);
+    const cap = s.constraints.wishOffCap;
+    const wishes = p.days.flatMap((d, t) => { const e = p.nurses[n].entries[d]; return e?.wish && e.code === OFF ? [t] : []; });
+    if (wishes.length > cap) sink('wishCap', true, 0, wishes.length - cap, [n], wishes, () => `희망 오프 ${wishes.length}개 (상한 ${cap}개)`);
+  });
+
+  for (let t = 0; t < p.T; t++) {
+    dayCost(p, t, (n) => rows[n].r[C + t], sink);
+    for (let k = 1; k <= p.S; k++) {
+      const need = p.need[t][k];
+      if (!need) continue;
+      const got = Array<number>(p.K + 1).fill(0);
+      const short = s.duties[k - 1].short;
+      rows.forEach(({ r }, n) => {
+        if (r[C + t] !== k) return;
+        const sec = cells[n][t].s ?? 0;
+        const kind = sec ? sectorKind(p.nurses[n], sec) : null;
+        if (sec <= p.K) got[sec]++;
+        if (!kind || sec > p.K) sink('sectorBan', true, 0, 1, [n], [t], () => (sec ? `${short} 근무에 배치할 수 없는 섹터 ${sec}` : `${short} 근무의 섹터가 비어 있음`));
+        else if (kind.kind !== 'home') {
+          const key = kind.kind === 'cover' ? 'sectorCover' as const : 'sectorException' as const, rule = R[key];
+          if (rule.mode !== 'off') sink(key, rule.mode === 'hard', rule.weight * kind.rank, 1, [n], [t], () => `${short} 근무 중 본래 섹터 ${p.nurses[n].sector} → 섹터 ${sec}`);
+        }
+      });
+      if (R.sectorNeed.mode !== 'off') for (let x = 1; x <= p.K; x++) {
+        const want = need.sectors[x - 1] ?? 0;
+        if (got[x] < want) sink('sectorNeed', R.sectorNeed.mode === 'hard', R.sectorNeed.weight, want - got[x], [], [t], () => `${short} ${s.sectors[x - 1]} ${got[x]}명 (필요 ${want}명)`);
+      }
+    }
+  }
+
+  for (const k of FAIR) fairCost(p, k, (n) => {
+    let c = 0;
+    for (let t = 0; t < p.T; t++) if (fairHit(p, k, t, rows[n].r[C + t])) c++;
+    return c;
+  }, sink);
+
+  return {
+    violations: violations.sort((a, b) => +b.hard - +a.hard || b.penalty - a.penalty),
+    hard: violations.reduce((x, v) => x + (v.hard ? v.count : 0), 0),
+    penalty: violations.reduce((x, v) => x + v.penalty, 0),
+  };
+}
+
+export const describe = (p: Pick<Problem, 'cfg'>, v: Violation) => {
+  const names = v.nurses.map((id) => p.cfg.nurses.find((n) => n.id === id)?.name ?? '?').join(', ');
+  const dates = v.dates.length > 2 ? `${md(v.dates[0])}~${md(v.dates[v.dates.length - 1])}` : v.dates.map(md).join(', ');
+  return { names, dates };
+};

@@ -1,0 +1,202 @@
+import { useState } from 'react';
+import { newNurse } from '../core/defaults.ts';
+import { addDays, isDate, md, range } from '../core/dates.ts';
+import { dayType, holidayName } from '../core/holidays.ts';
+import { isExcluded } from '../core/problem.ts';
+import { cellLabel } from '../core/summary.ts';
+import type { Config, DayEntry, Nurse, WeeklyTarget } from '../core/types.ts';
+import { OFF } from '../core/types.ts';
+import { Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
+import type { Store } from './store.ts';
+
+const HS = ['hard', 'soft'] as const;
+
+export function NurseTab({ store }: { store: Store }) {
+  const { config, edit } = store, s = config.settings, days = range(s.start, s.end);
+  const [sel, setSel] = useState(config.nurses[0]?.id ?? '');
+  const [view, setView] = useState<'list' | 'carry'>('list');
+  const idx = config.nurses.findIndex((n) => n.id === sel), nurse = config.nurses[idx];
+  const move = (i: number, by: number) => edit((c) => { const [n] = c.nurses.splice(i, 1); c.nurses.splice(i + by, 0, n); });
+
+  return (
+    <>
+      <div className="seg big" role="group" aria-label="보기">
+        <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}>근무자</button>
+        <button type="button" className={view === 'carry' ? 'on' : ''} aria-pressed={view === 'carry'} onClick={() => setView('carry')}>전월 이월</button>
+      </div>
+      {view === 'carry' ? <Carry store={store} /> : <div className="split">
+        <Section title={`근무자 ${config.nurses.length}명`} actions={<button type="button" onClick={() => {
+          const last = config.nurses.at(-1), n = newNurse({ group: last?.group ?? 'A팀' });
+          edit((c) => { c.nurses.push(n); }); setSel(n.id);
+        }}>근무자 추가</button>}>
+          <div className="scroll list"><table className="people"><thead><tr><th>순서</th><th>그룹</th><th>직책</th><th>이름</th><th>섹터</th><th>차지</th><th>비고</th></tr></thead><tbody>
+            {config.nurses.map((n, i) => {
+              const set = (fn: (n: Nurse) => void) => edit((c) => fn(c.nurses[i]));
+              return <tr key={n.id} className={`${n.id === sel ? 'sel' : ''}${i > 0 && config.nurses[i - 1].group !== n.group ? ' first' : ''}`} onClick={() => setSel(n.id)} onFocus={() => setSel(n.id)}>
+                <td className="order"><button type="button" aria-label={`${n.name} 위로`} disabled={i === 0} onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button><button type="button" aria-label={`${n.name} 아래로`} disabled={i === config.nurses.length - 1} onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button></td>
+                <td><input aria-label="그룹" className="short" value={n.group} onChange={(e) => set((x) => { x.group = e.target.value; })} /></td>
+                <td><input aria-label="직책" value={n.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></td>
+                <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
+                <td><select aria-label="본래 섹터" value={n.sector} onChange={(e) => set((x) => { x.sector = +e.target.value; x.exceptions = x.exceptions.filter((k) => k < x.sector); })}>{s.sectors.map((_, k) => <option key={k} value={k + 1}>{k + 1}</option>)}</select></td>
+                <td><input type="checkbox" aria-label={`${n.name} 차지 가능`} checked={n.charge} onChange={(e) => set((x) => { x.charge = e.target.checked; })} /></td>
+                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : ''].filter(Boolean).join(', ')}</td>
+              </tr>;
+            })}
+          </tbody></table></div>
+        </Section>
+        {nurse ? <Detail key={nurse.id} store={store} nurse={nurse} idx={idx} /> : <Section title="상세"><p className="hint">왼쪽에서 근무자를 선택하세요.</p></Section>}
+      </div>}
+    </>
+  );
+}
+
+function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: number }) {
+  const { config, edit } = store, s = config.settings, cap = s.constraints.wishOffCap;
+  const set = (fn: (n: Nurse, c: Config) => void) => edit((c) => fn(c.nurses[idx], c));
+  const [brush, setBrush] = useState(OFF);
+  const [wish, setWish] = useState(true);
+  const [mode, setMode] = useState<'' | 'hard' | 'soft'>('');
+  const [msg, setMsg] = useState('');
+  const days = range(s.start, s.end);
+  const wishOffs = days.filter((d) => n.entries[d]?.wish && n.entries[d].code === OFF).length;
+  const others = config.nurses.filter((x) => x.id !== n.id);
+  const upper = s.sectors.map((_, i) => i + 1).filter((k) => k < n.sector);
+  const person = (value: string, onChange: (id: string) => void, label: string) =>
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>;
+
+  const pick = (d: string) => {
+    const cur = n.entries[d];
+    setMsg('');
+    if (cur && cur.code === brush && cur.wish === wish && (cur.mode ?? '') === (wish ? mode : '')) { set((x) => { delete x.entries[d]; }); return; }
+    if (brush === OFF && wish && !(cur?.wish && cur.code === OFF) && wishOffs >= cap) { setMsg(`희망 오프는 ${cap}개까지 넣을 수 있습니다.`); return; }
+    const e: DayEntry = { code: brush, wish };
+    if (wish && mode) e.mode = mode;
+    set((x) => { x.entries[d] = e; });
+  };
+
+  return (
+    <Section title={`${n.name} 상세`} actions={<button type="button" className="quiet danger" onClick={() => {
+      if (confirm(`${n.name} 근무자를 삭제할까요? 기피·동반 쌍에서도 빠집니다.`)) edit((c) => {
+        c.nurses.splice(idx, 1); delete c.carry[n.id];
+        c.mentors = c.mentors.filter((m) => m.junior !== n.id && m.senior !== n.id); c.avoids = c.avoids.filter((m) => m.a !== n.id && m.b !== n.id);
+      });
+    }}>근무자 삭제</button>}>
+      <h3>희망 오프·휴가</h3>
+      <div className="set">
+        <div className="seg" role="group" aria-label="종류">{[[OFF, 'OFF'], ...s.leaveTypes.map((l) => [l.id, l.label])].map(([id, l]) => <button type="button" key={id} className={brush === id ? 'on' : ''} aria-pressed={brush === id} onClick={() => setBrush(id)}>{l}</button>)}</div>
+        <div className="seg" role="group" aria-label="구분"><button type="button" className={wish ? 'on' : ''} aria-pressed={wish} onClick={() => setWish(true)}>희망</button><button type="button" title="관리자가 정한 오프·휴가. 항상 지킴" className={wish ? '' : 'on'} aria-pressed={!wish} onClick={() => setWish(false)}>확정</button></div>
+        {wish && <select aria-label="이 날짜의 방식" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="">근무자 기본값</option><option value="hard">이 날짜만 Hard</option><option value="soft">이 날짜만 Soft</option></select>}
+        <button type="button" title="상근자처럼 주말과 공휴일을 모두 쉬는 사람에게 씁니다. 이미 입력한 날은 그대로 둡니다." onClick={() => set((x) => { for (const d of days) if (!x.entries[d] && dayType(d, s.holidayOverrides) !== 'weekday') x.entries[d] = { code: OFF, wish: false }; })}>주말·공휴일 확정 OFF</button>
+      </div>
+      <p className="hint">종류를 고른 뒤 날짜를 누르면 들어가고, 다시 누르면 지워집니다. 희망 오프 {wishOffs}/{cap}개</p>
+      {msg && <p className="error">{msg}</p>}
+      <Calendar start={s.start} end={s.end} weekStart={s.weekStart} onPick={pick} render={(d) => {
+        const e = n.entries[d], long = n.longLeaves.find((l) => l.start <= d && d <= l.end), h = holidayName(d, s.holidayOverrides);
+        const m = e?.wish ? e.mode ?? n.wishMode : null;
+        return { title: [h, e && `${e.wish ? '희망' : '확정'} ${cellLabel(e.code, s)}${m ? ` ${m}` : ''}`].filter(Boolean).join(' / '), className: `${h ? 'holiday' : ''}${new Date(d).getUTCDay() === 0 ? ' sun' : ''}${e?.wish ? ' wish' : e || long ? ' fixed' : ''}`,
+          body: <>{(long || e) && <em>{cellLabel(long?.type ?? e.code, s)}</em>}{m === 'soft' && <small>Soft</small>}</> };
+      }} />
+      <div className="fields">
+        <Field label="희망 기본 방식"><ModePick label="희망 기본 방식" value={n.wishMode} options={HS} onChange={(m) => set((x) => { x.wishMode = m; })} /></Field>
+        <Field label="랜덤 오프 개수"><Num label="랜덤 오프 개수" max={31} value={n.randomOff} onChange={(v) => set((x) => { x.randomOff = v!; })} /></Field>
+        <Field label={`비고 (${s.pdf.remarkTitle})`}><input value={n.remark} onChange={(e) => set((x) => { x.remark = e.target.value; })} /></Field>
+      </div>
+
+      <h3>장기휴가</h3>
+      <div className="stack">
+        {n.longLeaves.map((l, i) => <div className="set" key={i}>
+          <select aria-label="장기휴가 종류" value={l.type} onChange={(e) => set((x) => { x.longLeaves[i].type = e.target.value; })}>{s.leaveTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+          <input aria-label="장기휴가 시작일" type="date" value={l.start} onChange={(e) => { const v = e.target.value; if (isDate(v)) set((x) => { x.longLeaves[i].start = v; }); }} /> ~
+          <input aria-label="장기휴가 종료일" type="date" value={l.end} onChange={(e) => { const v = e.target.value; if (isDate(v)) set((x) => { x.longLeaves[i].end = v; }); }} />
+          <button type="button" className="quiet" onClick={() => set((x) => { x.longLeaves.splice(i, 1); })}>삭제</button>
+          {l.end < l.start && <span className="error">종료일이 시작일보다 빠릅니다.</span>}
+        </div>)}
+        <button type="button" onClick={() => set((x) => { x.longLeaves.push({ type: s.leaveTypes[0]?.id ?? OFF, start: s.start, end: s.end }); })}>기간 추가</button>
+      </div>
+
+      <h3>듀티와 섹터</h3>
+      <div className="stack">
+        <div className="set"><span className="cap">고정 듀티</span>{s.duties.map((d) => <Check key={d.id} checked={n.allowed.includes(d.id)} onChange={(b) => set((x) => { x.allowed = s.duties.map((t) => t.id).filter((t) => (t === d.id ? b : x.allowed.includes(t))); })}>{d.name}</Check>)}<span className="muted">{n.allowed.length ? '선택한 듀티에만 배정' : '선택이 없으면 기본 듀티 전체'}</span></div>
+        <div className="set"><span className="cap">예외 섹터</span>
+          {n.exceptions.map((k, i) => <span className="tag" key={k}>{i + 1}순위 {s.sectors[k - 1]}
+            {i > 0 && <button type="button" className="x" aria-label="우선순위 올리기" onClick={() => set((x) => { x.exceptions.splice(i, 1); x.exceptions.splice(i - 1, 0, k); })}>↑</button>}
+            <button type="button" className="x" aria-label="예외 섹터 삭제" onClick={() => set((x) => { x.exceptions.splice(i, 1); })}>×</button></span>)}
+          {upper.filter((k) => !n.exceptions.includes(k)).map((k) => <button type="button" key={k} onClick={() => set((x) => { x.exceptions.push(k); })}>+ {s.sectors[k - 1]}</button>)}
+          {!upper.length && <span className="muted">최상위 섹터라 예외가 필요 없습니다.</span>}</div>
+      </div>
+
+      <h3>근무일수와 주간 갯수</h3>
+      <div className="fields">
+        <Field label="최소 근무일수"><Num label="최소 근무일수" empty="없음" max={92} value={n.minDays} onChange={(v) => set((x) => { x.minDays = v; })} /></Field>
+        <Field label="최대 근무일수"><Num label="최대 근무일수" empty="없음" max={92} value={n.maxDays} onChange={(v) => set((x) => { x.maxDays = v; })} /></Field>
+        <Field label="파트타임 최대 일수"><Num label="파트타임 최대 일수" empty="해당 없음" max={92} value={n.partTimeMax} onChange={(v) => set((x) => { x.partTimeMax = v; })} /></Field>
+        <Check checked={n.fairExclude} onChange={(b) => set((x) => { x.fairExclude = b; })}>공정성 비교 제외</Check>
+      </div>
+      <div className="stack">
+        {n.weekly.map((w, i) => <div className="set" key={i}>
+          <span>한 주에</span>
+          <select aria-label="주간 항목" value={w.code} onChange={(e) => set((x) => { x.weekly[i].code = e.target.value; })}>{[OFF, ...s.duties.map((d) => d.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}</select>
+          <Num label="주간 갯수" max={7} value={w.count} onChange={(v) => set((x) => { x.weekly[i].count = v!; })} />
+          <select aria-label="비교" value={w.op} onChange={(e) => set((x) => { x.weekly[i].op = e.target.value as WeeklyTarget['op']; })}><option value="min">개 이상</option><option value="exact">개 정확히</option><option value="max">개 이하</option></select>
+          <ModePick label="주간 갯수 방식" value={w.mode} options={HS} onChange={(m) => set((x) => { x.weekly[i].mode = m; })} />
+          <button type="button" className="quiet" onClick={() => set((x) => { x.weekly.splice(i, 1); })}>삭제</button>
+        </div>)}
+        <div className="set">
+          <button type="button" onClick={() => set((x) => { x.weekly.push({ code: OFF, op: 'min', count: 2, mode: 'soft' }); })}>주간 갯수 추가</button>
+          {n.weekly.length > 0 && <button type="button" onClick={() => {
+            const target = config.nurses.filter((x) => x.id !== n.id && !x.allowed.length && x.partTimeMax == null);
+            if (confirm(`고정 듀티와 파트타임을 뺀 ${target.length}명의 주간 갯수를 이 설정으로 덮어쓸까요?`)) edit((c) => { for (const x of c.nurses) if (target.some((t) => t.id === x.id)) x.weekly = structuredClone(n.weekly); });
+          }}>다른 근무자에게도 적용</button>}
+        </div>
+        <p className="hint">기간 양 끝에서 잘린 주는 '이하'만 판정합니다. 첫 주는 전월 이월을 입력하면 모두 판정합니다.</p>
+      </div>
+
+      <h3>동반·기피 쌍</h3>
+      <div className="stack">
+        {config.mentors.map((m, i) => (m.junior === n.id || m.senior === n.id) && <div className="set" key={`m${i}`}>
+          <span className="cap">동반</span>
+          <select aria-label="역할" value={m.junior === n.id ? 'j' : 's'} onChange={() => edit((c) => { const x = c.mentors[i]; [x.junior, x.senior] = [x.senior, x.junior]; })}><option value="j">신규 본인, 선임</option><option value="s">선임 본인, 신규</option></select>
+          {person(m.junior === n.id ? m.senior : m.junior, (id) => edit((c) => { const x = c.mentors[i]; if (x.junior === n.id) x.senior = id; else x.junior = id; }), '동반 상대')}
+          <ModePick label="동반 방식" value={m.mode} options={HS} onChange={(v) => edit((c) => { c.mentors[i].mode = v; })} />
+          <button type="button" className="quiet" onClick={() => edit((c) => { c.mentors.splice(i, 1); })}>삭제</button>
+        </div>)}
+        {config.avoids.map((m, i) => (m.a === n.id || m.b === n.id) && <div className="set" key={`a${i}`}>
+          <span className="cap">기피</span>
+          {person(m.a === n.id ? m.b : m.a, (id) => edit((c) => { const x = c.avoids[i]; if (x.a === n.id) x.b = id; else x.a = id; }), '기피 상대')}
+          <ModePick label="기피 방식" value={m.mode} options={HS} onChange={(v) => edit((c) => { c.avoids[i].mode = v; })} />
+          <button type="button" className="quiet" onClick={() => edit((c) => { c.avoids.splice(i, 1); })}>삭제</button>
+        </div>)}
+        {others.length > 0 && <div className="set">
+          <button type="button" onClick={() => edit((c) => { c.mentors.push({ junior: n.id, senior: others[0].id, mode: 'hard' }); })}>동반 쌍 추가</button>
+          <button type="button" onClick={() => edit((c) => { c.avoids.push({ a: n.id, b: others[0].id, mode: 'hard' }); })}>기피 쌍 추가</button>
+        </div>}
+      </div>
+    </Section>
+  );
+}
+
+function Carry({ store }: { store: Store }) {
+  const { config, data, edit } = store, s = config.settings;
+  const days = range(addDays(s.start, -7), addDays(s.start, -1));
+  const usable = data.results.filter((r) => r.start <= days[6] && r.end >= days[0] && r.start < s.start);
+  const [from, setFrom] = useState('');
+  const source = usable.find((r) => r.id === from) ?? usable[0];
+  return (
+    <Section title="시작 전 7일의 근무" hint="연속 근무, 듀티 전환, 나이트 후 오프, 첫 주의 주간 갯수를 판정할 때 씁니다. 비워 둔 날은 쉰 것으로 봅니다."
+      actions={<>
+        {source ? <><select aria-label="이전 결과" value={source.id} onChange={(e) => setFrom(e.target.value)}>{usable.map((r) => <option key={r.id} value={r.id}>{r.name} ({md(r.start)}~{md(r.end)})</option>)}</select>
+          <button type="button" onClick={() => edit((c) => {
+            const list = range(source.start, source.end);
+            for (const n of c.nurses) for (const d of days) { const cell = source.roster[n.id]?.[list.indexOf(d)]; if (cell?.c) (c.carry[n.id] ??= {})[d] = cell.c; }
+          })}>이전 결과에서 불러오기</button></> : <span className="muted">이 기간 직전에 이어지는 저장된 결과가 없습니다.</span>}
+        <button type="button" className="quiet" onClick={() => { if (confirm('이월 입력을 모두 지울까요?')) edit((c) => { c.carry = {}; }); }}>모두 지우기</button>
+      </>}>
+      <div className="scroll"><table className="form"><thead><tr><th>이름</th>{days.map((d) => <th key={d}>{md(d)}</th>)}</tr></thead><tbody>
+        {config.nurses.map((n) => <tr key={n.id}><th scope="row">{n.name}</th>{days.map((d) => <td key={d}>
+          <select aria-label={`${n.name} ${md(d)}`} value={config.carry[n.id]?.[d] ?? ''} onChange={(e) => edit((c) => { const r = (c.carry[n.id] ??= {}); if (e.target.value) r[d] = e.target.value; else delete r[d]; })}>
+            <option value="">-</option>{[...s.duties.map((x) => x.id), OFF, ...s.leaveTypes.map((x) => x.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}
+          </select></td>)}</tr>)}
+      </tbody></table></div>
+    </Section>
+  );
+}

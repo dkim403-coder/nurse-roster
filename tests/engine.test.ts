@@ -1,0 +1,94 @@
+import loadHighs from 'highs';
+import { describe, expect, it } from 'vitest';
+import { need, sameNeeds, sampleConfig } from '../src/core/defaults.ts';
+import { check } from '../src/core/evaluate.ts';
+import { compile } from '../src/core/problem.ts';
+import { HARD } from '../src/core/sectors.ts';
+import type { Config, Roster } from '../src/core/types.ts';
+import { mulberry, toRoster } from '../src/engine/common.ts';
+import { generate } from '../src/engine/generate.ts';
+import { Evaluator } from '../src/engine/heuristic.ts';
+import { solveMilp } from '../src/engine/milp.ts';
+import { on, tiny } from './helpers.ts';
+
+/** 모든 종류의 제약이 Hard/Soft로 섞여 걸린 작은 3교대 설정 */
+function messy(seed: number): Config {
+  const r = mulberry(seed), hs = () => (r() < 0.5 ? 'hard' as const : 'soft' as const);
+  const c = tiny(Array.from({ length: 9 }, (_, i) => ({ sector: 1 + (i % 3), exceptions: i % 3 === 2 ? [2, 1] : [], charge: i < 3 })), 12, 3);
+  const k = c.settings.constraints;
+  for (const x of Object.values(k.rules)) x.mode = hs();
+  k.rules.pattern.mode = 'soft';
+  Object.assign(k, { maxConsecDuty: { D: 2, E: 2, N: 2 }, maxConsecTotal: 3, nightOffDays: 2, minRestHours: 26 });
+  for (const d of c.settings.duties) c.settings.needs[d.id] = sameNeeds(need(2, 3, [1, 1, 0]));
+  c.settings.needs.E.weekend = need(0, 3, [0, 1, 1]);
+  c.nurses[0].weekly = [{ code: 'OFF', op: 'exact', count: 2, mode: hs() }, { code: 'N', op: 'max', count: 1, mode: 'soft' }];
+  c.nurses[1].partTimeMax = 3;
+  c.nurses[2].minDays = 5; c.nurses[2].maxDays = 6;
+  c.mentors = [{ junior: 'n4', senior: 'n5', mode: hs() }];
+  c.avoids = [{ a: 'n6', b: 'n7', mode: hs() }];
+  c.carry = { n3: { '2026-12-12': 'N', '2026-12-13': 'N' }, n0: Object.fromEntries(['07', '08', '09', '10', '11', '12', '13'].map((d) => [`2026-12-${d}`, 'D'])) };
+  return c;
+}
+
+describe('검사기와 엔진의 점수 일치', () => {
+  it('무작위 근무표에서 검사기 = 휴리스틱 평가기 = MILP 목적함수', async () => {
+    const h = await loadHighs();
+    for (let seed = 1; seed <= 12; seed++) {
+      const c = messy(seed), r = mulberry(seed + 100);
+      const locks: Roster = Object.fromEntries(c.nurses.map((n) => [n.id, Array.from({ length: 12 }, () => ({ c: ['OFF', 'OFF', 'D', 'E', 'N'][Math.floor(r() * 5)], lock: true }))]));
+      const p = compile(c, { locks });
+      const x = p.nurses.map((_, n) => Int8Array.from([...p.carry[n], ...p.fixed[n]]));
+      const rep = check(p, toRoster(p, x, locks)), want = rep.hard * HARD + rep.penalty;
+      expect(new Evaluator(p, x).total).toBeCloseTo(want, 6);
+      expect(solveMilp(h, p, { seconds: 10, seed: 1, elastic: true }).objective).toBeCloseTo(want, 4);
+    }
+  }, 60000);
+});
+
+describe('생성', () => {
+  const solver = () => loadHighs();
+  it.each(['auto', 'milp', 'heuristic'] as const)('%s 엔진이 샘플에서 Hard 위반 0인 표를 만든다', async (kind) => {
+    const cfg = sampleConfig();
+    cfg.settings.engine = { kind, candidates: 1, timeLimit: kind === 'milp' ? 20 : 6 };
+    const out = await generate({ cfg, seed: 5 }, solver);
+    expect(out.ok).toBe(true);
+    const rep = check(compile(cfg), out.roster);
+    expect(rep.hard).toBe(0);
+    if (out.ok) expect(out.penalty).toBeCloseTo(rep.penalty, 6);
+    const off = cfg.nurses.find((n) => n.randomOff === 3)!;
+    expect(out.roster[off.id].filter((x) => x.rnd)).toHaveLength(3);
+  }, 40000);
+
+  it('랜덤 오프 날짜는 시드마다 다르다', async () => {
+    const cfg = sampleConfig();
+    cfg.settings.engine = { kind: 'heuristic', candidates: 1, timeLimit: 1.5 };
+    const pick = async (seed: number) => JSON.stringify((await generate({ cfg, seed }, solver)).roster.n25.map((x) => !!x.rnd));
+    expect(await pick(1)).not.toBe(await pick(2));
+  }, 60000);
+
+  it('잠근 칸은 듀티와 섹터를 그대로 둔다', async () => {
+    const cfg = sampleConfig();
+    cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 5 };
+    const blank = () => Array.from({ length: 31 }, () => ({ c: 'OFF' })) as Roster[string];
+    const locks: Roster = { n08: blank(), n09: blank() };
+    locks.n08[4] = { c: 'N', s: 2, lock: true };
+    locks.n09[6] = { c: 'OFF', lock: true };
+    const out = await generate({ cfg, locks, seed: 3 }, solver);
+    expect(out.ok).toBe(true);
+    expect(out.roster.n08[4]).toEqual({ c: 'N', s: 2, lock: true });
+    expect(out.roster.n09[6]).toEqual({ c: 'OFF', lock: true });
+  }, 40000);
+
+  it('해가 없으면 증명하고 걸리는 날짜와 근무자를 알려준다', async () => {
+    const cfg = on(tiny([{ charge: true, entries: { '2026-12-15': { code: 'OFF', wish: true } } }, {}, {}], 3), 'charge');
+    cfg.settings.needs.D = sameNeeds(need(1, 1, [0, 0, 0]));
+    cfg.settings.engine = { kind: 'milp', candidates: 1, timeLimit: 5 };
+    const out = await generate({ cfg, seed: 1 }, solver);
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.proved).toBe(true);
+    expect(out.issues.join()).toContain('12/15(화) 데이: 근무할 수 있는 차지가 없습니다. 이날 쉬는 사람: 근무자0');
+    expect(out.violations).toHaveLength(1);
+    expect(out.violations[0].dates).toEqual(['2026-12-15']);
+  }, 40000);
+});

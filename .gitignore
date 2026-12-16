@@ -1,0 +1,7 @@
+node_modules
+dist
+.DS_Store
+# 앱에서 내보낸 실제 근무표 자료가 올라가지 않게 한다
+근무표*
+공휴일.json
+*.pdf

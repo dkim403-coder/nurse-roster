@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { need, sameNeeds } from '../src/core/defaults.ts';
+import { counts, on, run, tiny } from './helpers.ts';
+
+describe('인원·섹터', () => {
+  it('듀티당 최소·최대 인원', () => {
+    const c = on(tiny([{}, {}, {}], 1), 'staffing');
+    c.settings.needs.D = sameNeeds(need(2, 2, [0, 0, 0]));
+    expect(counts(c, 'D', 'D', '.')).toEqual({});
+    expect(counts(c, 'D', '.', '.')).toEqual({ staffing: 1 });
+    expect(counts(c, 'D', 'D', 'D')).toEqual({ staffing: 1 });
+  });
+  it('평일·주말·공휴일 기준을 따로 쓰고, 주말과 겹치면 공휴일이 우선한다', () => {
+    const c = on(tiny([{}], 14), 'staffing'); // 12/14(월)~12/27(일), 12/25 공휴일
+    c.settings.needs.D.weekday = need(0, 0, [0, 0, 0]);
+    c.settings.needs.D.weekend = need(1, 1, [0, 0, 0]);
+    c.settings.needs.D.holiday = need(1, 1, [0, 0, 0]);
+    expect(counts(c, '. . . . . D D . . . . D D D')).toEqual({});
+    expect(counts(c, '. . . . . D D . . . . . D D')).toEqual({ staffing: 1 });
+    c.settings.holidayOverrides['2026-12-19'] = { on: true, name: '임시' };
+    c.settings.needs.D.holiday = need(0, 0, [0, 0, 0]);
+    expect(counts(c, '. . . . . . D . . . . . D D')).toEqual({});
+  });
+  it('섹터 필요 인원과 계층형 커버', () => {
+    const c = on(on(on(tiny([{ sector: 1 }, { sector: 3, exceptions: [2] }], 1), 'sectorNeed'), 'sectorCover', 'soft'), 'sectorException', 'soft');
+    c.settings.needs.D = sameNeeds(need(0, 9, [1, 1, 0]));
+    expect(counts(c, 'D/1', 'D/2')).toEqual({ sectorException: 1 });
+    expect(counts(c, 'D/1', 'D/3')).toEqual({ sectorNeed: 1 });
+    expect(counts(c, 'D/3', 'D/2')).toEqual({ sectorNeed: 1, sectorCover: 1, sectorException: 1 });
+    expect(counts(c, 'D/1', 'D/1')).toEqual({ sectorNeed: 1, sectorBan: 1 }); // 하위는 상위를 커버할 수 없다
+  });
+  it('예외 섹터는 우선순위가 낮을수록 페널티가 크다', () => {
+    const c = on(tiny([{ sector: 3, exceptions: [2, 1] }], 1), 'sectorException', 'soft');
+    expect(run(c, 'D/1').penalty).toBe(2 * run(c, 'D/2').penalty);
+  });
+});
+
+describe('역할·쌍', () => {
+  it('듀티마다 차지 최소 1명', () => {
+    const c = on(tiny([{ charge: true }, {}], 2), 'charge');
+    expect(counts(c, 'D D', 'D N')).toEqual({ charge: 1 });
+  });
+  it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
+    const c = tiny([{}, {}], 3);
+    c.mentors = [{ junior: 'n0', senior: 'n1', mode: 'hard' }];
+    expect(counts(c, 'D . N', 'D D N')).toEqual({});
+    const r = run(c, 'D D N', 'D . D');
+    expect(r.hard).toBe(2);
+    expect(r.violations[0].nurses).toEqual(['n0', 'n1']);
+    c.mentors[0].mode = 'soft';
+    expect(run(c, 'D D N', 'D . D')).toMatchObject({ hard: 0, penalty: 2 * c.settings.constraints.weights.mentor });
+  });
+  it('기피 쌍', () => {
+    const c = tiny([{}, {}], 3);
+    c.avoids = [{ a: 'n0', b: 'n1', mode: 'hard' }];
+    expect(counts(c, 'D D .', 'N D .')).toEqual({ avoid: 1 });
+    c.avoids[0].mode = 'soft';
+    expect(run(c, 'D D .', 'N D .')).toMatchObject({ hard: 0, penalty: c.settings.constraints.weights.avoid });
+  });
+});
+
+describe('고정 근무자', () => {
+  it('배정 가능한 듀티만 허용하고, 추가 유형은 지정된 사람만 한다', () => {
+    const c = tiny([{ allowed: ['N'] }, {}], 1);
+    c.settings.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#fff', custom: true });
+    expect(counts(c, 'D', 'P')).toEqual({ fixedDuty: 2 });
+    expect(counts(c, 'N', 'D')).toEqual({});
+  });
+  it('파트타임 최대 근무일수', () => {
+    expect(counts(tiny([{ partTimeMax: 2 }], 4), 'D D D D')).toEqual({ partTime: 2 });
+  });
+});
+
+describe('연속 근무·전환', () => {
+  it('듀티별 최대 연속', () => {
+    const c = on(tiny([{}], 5), 'maxConsecDuty');
+    c.settings.constraints.maxConsecDuty = { D: 2, N: 0 };
+    expect(counts(c, 'D D . D D')).toEqual({});
+    expect(counts(c, 'D D D D .')).toEqual({ maxConsecDuty: 2 });
+    expect(counts(c, 'N N N N N')).toEqual({});
+  });
+  it('복합 최대 연속은 듀티 종류와 상관없이 센다', () => {
+    const c = on(tiny([{}], 5), 'maxConsecTotal', 'soft');
+    c.settings.constraints.maxConsecTotal = 3;
+    expect(run(c, 'D D N N .')).toMatchObject({ hard: 0, penalty: c.settings.constraints.rules.maxConsecTotal.weight });
+  });
+  it('듀티 전환 금지', () => {
+    const c = on(tiny([{}], 4, 3), 'transition');
+    expect(counts(c, 'N D . .')).toEqual({ transition: 1 });
+    expect(counts(c, 'E D N E')).toEqual({ transition: 2 });
+    expect(counts(c, 'D E N .')).toEqual({});
+  });
+  it('최소 휴식시간은 시각으로 계산하고 하루 건너서도 본다', () => {
+    const c = on(tiny([{}], 4), 'minRest');
+    c.settings.constraints.minRestHours = 12;
+    expect(counts(c, 'D D N N')).toEqual({}); // 19시 → 다음 날 07시 = 12시간
+    expect(counts(c, 'N D . .')).toEqual({ minRest: 1 });
+    expect(counts(c, 'N . D .')).toEqual({}); // 24시간
+    c.settings.constraints.minRestHours = 30;
+    expect(counts(c, 'N . D .')).toEqual({ minRest: 1 });
+  });
+  it('나이트 후 필수 오프', () => {
+    const c = on(tiny([{}], 6), 'nightOff');
+    c.settings.constraints.nightOffDays = 2;
+    expect(counts(c, 'N N . . D D')).toEqual({});
+    expect(counts(c, 'N N . D D D')).toEqual({ nightOff: 1 });
+    expect(counts(c, 'D D D D D N')).toEqual({}); // 기간 끝은 다음 달에 판정
+  });
+  it('징검다리 패턴', () => {
+    const c = on(tiny([{}], 5), 'pattern', 'soft');
+    expect(counts(c, 'N . N . N')).toEqual({ pattern: 2 });
+    c.settings.constraints.patterns = [['D', 'N']];
+    expect(counts(c, 'D N . D N')).toEqual({ pattern: 2 });
+  });
+});
+
+describe('오프·휴가·근무일수', () => {
+  it('희망 오프는 근무자별 또는 날짜별로 Hard/Soft', () => {
+    const c = tiny([{ wishMode: 'soft', entries: { '2026-12-14': { code: 'OFF', wish: true }, '2026-12-15': { code: 'annual', wish: true, mode: 'hard' } } }], 2);
+    expect(run(c, 'D .')).toMatchObject({ hard: 0, penalty: c.settings.constraints.weights.wish });
+    expect(run(c, '. D')).toMatchObject({ hard: 1, penalty: 0 });
+  });
+  it('확정 휴가와 일부만 겹치는 장기휴가는 항상 지킨다', () => {
+    const c = tiny([{ entries: { '2026-12-14': { code: 'family', wish: false } }, longLeaves: [{ type: 'sick', start: '2026-12-16', end: '2027-01-30' }] }], 3);
+    expect(counts(c, 'D D D')).toEqual({ leave: 2 });
+  });
+  it('희망 오프 상한', () => {
+    const entries = Object.fromEntries(['14', '15', '16'].map((d) => [`2026-12-${d}`, { code: 'OFF', wish: true }]));
+    const c = tiny([{ entries }], 3);
+    c.settings.constraints.wishOffCap = 2;
+    expect(counts(c, '. . .')).toEqual({ wishCap: 1 });
+  });
+  it('주간 갯수: 이상·이하·정확히, 잘린 주는 이하만 본다', () => {
+    const c = tiny([{ weekly: [{ code: 'OFF', op: 'min', count: 2, mode: 'hard' }, { code: 'N', op: 'max', count: 1, mode: 'soft' }] }], 9);
+    expect(counts(c, 'D D D D D D . N N')).toEqual({ weekly: 2 }); // 첫 주 OFF 1개 부족 + 둘째 주 N 1개 초과
+    c.nurses[0].weekly = [{ code: 'D', op: 'exact', count: 3, mode: 'hard' }];
+    expect(counts(c, 'D D D D D . . . .')).toEqual({ weekly: 2 });
+  });
+  it('주 시작 요일을 바꾸면 주 경계가 바뀐다', () => {
+    const c = tiny([{ weekly: [{ code: 'OFF', op: 'min', count: 1, mode: 'hard' }] }], 7);
+    c.settings.weekStart = 0; // 일요일 시작이면 월~일 7일은 두 주로 잘린다
+    expect(counts(c, 'D D D D D D D')).toEqual({});
+  });
+  it('휴가의 OFF 집계 포함 여부가 주간 OFF에 반영된다', () => {
+    const c = tiny([{ weekly: [{ code: 'OFF', op: 'min', count: 1, mode: 'hard' }], entries: { '2026-12-14': { code: 'annual', wish: false } } }], 7);
+    expect(counts(c, 'annual D D D D D D')).toEqual({ weekly: 1 });
+    c.settings.leaveTypes.find((l) => l.id === 'annual')!.countsAsOff = true;
+    expect(counts(c, 'annual D D D D D D')).toEqual({});
+  });
+  it('최소·최대 근무일수', () => {
+    const c = on(tiny([{ minDays: 2, maxDays: 3 }], 5), 'workdays');
+    expect(counts(c, 'D . . . .')).toEqual({ workdays: 1 });
+    expect(counts(c, 'D D D D D')).toEqual({ workdays: 2 });
+  });
+});
+
+describe('공정성', () => {
+  it('나이트·주말·공휴일 편차가 1을 넘는 만큼 벌점', () => {
+    const c = on(on(on(tiny([{}, {}], 14), 'fairNight', 'soft'), 'fairWeekend', 'soft'), 'fairHoliday', 'soft');
+    expect(counts(c, 'N N N . . D D . . . . . D D', 'N . . . . . . . . . . . . D'.replace(/D$/, '.'))).toEqual({ fairNight: 1, fairWeekend: 3 });
+    expect(counts(c, 'N N . . . . . . . . . D . .', 'N . . . . . . . . . . . . .')).toEqual({});
+    c.settings.holidayOverrides['2026-12-24'] = { on: true, name: '임시' };
+    expect(counts(c, '. . . . . . . . . . D D . .', '. . . . . . . . . . . . . .')).toEqual({ fairHoliday: 1 });
+  });
+  it('공정성 제외·파트타임은 비교하지 않는다', () => {
+    const c = on(tiny([{}, { fairExclude: true }, { partTimeMax: 1 }], 4), 'fairNight', 'soft');
+    expect(counts(c, 'N N N N', '. . . .', '. . . .')).toEqual({});
+  });
+});
+
+describe('전월 이월', () => {
+  const carry = (...codes: string[]) => ({ n0: Object.fromEntries(codes.map((c, i) => [`2026-12-${String(14 - codes.length + i).padStart(2, '0')}`, c])) });
+  it('연속 근무·전환·나이트 후 오프에 반영된다', () => {
+    const c = on(on(on(tiny([{}], 3), 'maxConsecTotal'), 'transition'), 'nightOff');
+    c.settings.constraints.maxConsecTotal = 3;
+    c.settings.constraints.nightOffDays = 2;
+    c.carry = carry('D', 'D');
+    expect(counts(c, 'D D .')).toEqual({ maxConsecTotal: 1 });
+    c.carry = carry('N');
+    expect(counts(c, 'D . .')).toEqual({ transition: 1, nightOff: 1 });
+    c.carry = carry('N', 'OFF');
+    expect(counts(c, 'D . .')).toEqual({ nightOff: 1 });
+  });
+});
