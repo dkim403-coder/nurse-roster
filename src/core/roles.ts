@@ -14,7 +14,13 @@ export function pickRoles(p: Problem, t: number, k: number, on: (n: number) => b
   return trainee >= 0 ? { seats: tops.slice(1), trainee, mentor: tops[0] } : { seats: tops, trainee: -1, mentor: -1 };
 }
 
-/** 섹터가 정해진 근무조에 역할 표시를 붙인다. 평소의 서브차지는 섹터 1에서 목록 맨 위에 있는 사람이다. */
+/** 차지 자리를 뺀 사람 중 서브를 볼 사람: 섹터 1 자리, 본래 섹터 1(또는 예외), 섹터 순으로 목록 맨 위 */
+function pickSub(p: Problem, rest: number[], cell: (n: number) => Cell): number | undefined {
+  const rank = (n: number) => (cell(n).s === 1 ? 0 : p.upper.has[n] ? 1 : 1 + p.nurses[n].sector);
+  return [...rest].sort((a, b) => rank(a) - rank(b) || a - b)[0];
+}
+
+/** 섹터가 정해진 근무조에 역할 표시를 붙인다. */
 export function markRoles(p: Problem, t: number, k: number, cell: (n: number) => Cell) {
   const all = p.nurses.map((_, n) => n).filter((n) => cell(n).c === p.dutyIds[k - 1]);
   // 프리셉터 기간인 사람은 섹터와 역할이 없다
@@ -29,16 +35,17 @@ export function markRoles(p: Problem, t: number, k: number, cell: (n: number) =>
     if (trainee >= 0) { delete cell(trainee).s; cell(mentor).s = 1; }
     for (const n of who) if (!cell(n).s && cell(n).r !== 'C' && cell(n).r !== 'T') cell(n).s = p.nurses[n].sector;
   }
-  if (trainee < 0 && seats.length) { const sub = who.find((n) => cell(n).s === 1 && !cell(n).r); if (sub !== undefined) cell(sub).r = 'S'; }
+  if (trainee < 0 && seats.length) { const sub = pickSub(p, who.filter((n) => !cell(n).r), cell); if (sub !== undefined) cell(sub).r = 'S'; }
 }
 
 /**
  * 한 근무조를 자리 순서대로 적는다: 차지, 서브, 그다음은 섹터 순서로 3, 4, …
- * 차지 트레이닝이면 트레이닝 받는 사람이 차지, 원래 차지가 서브다. 섹터 1에 차지만 있는 날은 바로 아래 자리를 서브로 적는다. 인원에 세지 않는 사람은 맨 뒤에 따로 적는다.
+ * 차지 트레이닝이면 트레이닝 받는 사람이 차지, 원래 차지가 서브다. 서브 표시가 없는 예전 근무표는 같은 기준으로 골라 적는다. 인원에 세지 않는 사람은 맨 뒤에 따로 적는다.
  */
 export function lineup(p: Problem, t: number, k: number, cell: (n: number) => Cell): { label: string; name: string }[] {
   const all = p.nurses.map((_, n) => n).filter((n) => cell(n).c === p.dutyIds[k - 1]), who = all.filter((n) => !p.shadow[n][t]);
-  const rank = (n: number) => ({ T: 0, C: 1, S: 2 })[cell(n).r!] ?? 3;
+  const led = who.some((n) => cell(n).r), sub = !led || who.some((n) => cell(n).r === 'S') ? undefined : pickSub(p, who.filter((n) => !cell(n).r), cell);
+  const rank = (n: number) => (n === sub ? 2 : ({ T: 0, C: 1, S: 2 })[cell(n).r!] ?? 3);
   who.sort((a, b) => rank(a) - rank(b) || (cell(a).s ?? 99) - (cell(b).s ?? 99) || a - b);
   const top = who.filter((n) => rank(n) < 2).length;
   return [

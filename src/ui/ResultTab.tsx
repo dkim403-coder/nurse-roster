@@ -5,7 +5,7 @@ import { holidayName } from '../core/holidays.ts';
 import { inputErrors } from '../core/precheck.ts';
 import { lineup, markRoles } from '../core/roles.ts';
 import { cap, compile, sectorKind } from '../core/problem.ts';
-import { cellLabel, groupOf, summarize } from '../core/summary.ts';
+import { blocks, cellLabel, groupOf, summarize } from '../core/summary.ts';
 import type { Cell, Config, Result, Violation } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
 import { toRoster } from '../engine/common.ts';
@@ -154,7 +154,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
   const leaveCols = s.leaveTypes.filter((l) => s.pdf.leaveColumns.includes(l.id));
   const base = s.duties.filter((d) => !d.custom);
   const hi = (n: string, t: number) => focus && focus.dates.includes(days[t]) && (!focus.nurses.length || focus.nurses.includes(n));
-  const total = report.penalty;
+  const total = report.penalty, boxes = blocks(p.nurses, s);
   // 날짜에 마우스를 올리거나 초점을 두면 그날 배치를 보여준다
   const hover = (t: number) => ({ onMouseEnter: (e: React.MouseEvent) => setTip({ t, box: e.currentTarget.getBoundingClientRect() }), onMouseLeave: () => setTip(null) });
 
@@ -190,8 +190,8 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           <tbody>
             {p.nurses.map((n, i) => {
               const cells = row(n.id), sum = summarize(cells, s);
-              return <tr key={n.id} className={i > 0 && groupOf(p.nurses[i - 1], s) !== groupOf(n, s) ? 'first' : ''}>
-                <th className="who" scope="row" title={`${groupOf(n, s)} ${n.title}`.trim()}>{n.name}<small>{n.sector}{n.charge !== 'no' && (n.charge === 'yes' ? ' 차지' : ' 트레이닝')}</small></th>
+              return <tr key={n.id} className={[boxes[i - 1]?.id !== boxes[i].id ? 'boxtop' : groupOf(p.nurses[i - 1], s) !== groupOf(n, s) && 'group', boxes[i + 1]?.id !== boxes[i].id && 'boxend', 'box'].filter(Boolean).join(' ')}>
+                <th className="who" scope="row" title={[groupOf(n, s), n.title, `본래 ${s.sectors[n.sector - 1]}`, n.charge === 'yes' ? '차지 가능' : n.charge === 'train' ? '차지 트레이닝' : ''].filter(Boolean).join(', ')}>{n.name}</th>
                 {cells.map((c, t) => {
                   const d = s.duties.find((x) => x.id === c.c), en = n.entries[days[t]], wish = en?.wish && en.code === c.c, mark = marks.get(`${n.id}|${days[t]}`);
                   const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');
@@ -228,7 +228,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           })}
         </aside>
       </div>
-      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 날짜에 마우스를 올리면 그날 차지와 자리 순서가 나옵니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
+      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 굵은 선은 위에서부터 차지, 섹터 1, 섹터 2 순의 묶음입니다. 날짜에 마우스를 올리면 그날 차지와 자리 순서가 나옵니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
       {tip && days[tip.t] && <DayTip box={tip.box} title={[md(days[tip.t]), holidayName(days[tip.t], s.holidayOverrides), s.memos[days[tip.t]]].filter(Boolean).join(' / ')}
         duties={base.map((d) => ({ name: d.name, color: d.color, list: lineup(p, tip.t, p.dutyIds.indexOf(d.id) + 1, (n) => row(p.nurses[n].id)[tip.t] ?? { c: '' }) }))} />}
       {pdf && <PdfDialog store={store} cfg={cfg} result={result} hard={report.hard} onClose={() => setPdf(false)} />}

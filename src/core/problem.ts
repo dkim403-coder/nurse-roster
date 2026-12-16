@@ -36,6 +36,10 @@ export interface Problem {
   K: number; // 섹터 수
   /** [d][상태][섹터] 평소 섹터 인원. 날마다 이 수에 맞춰 섹터 인원이 들쭉날쭉하지 않게 한다 */
   goal: number[][][];
+  /** 차지 가능자와 나머지 섹터별 사람이 근무조마다 고르게 섞이도록 하는 묶음. range[d][상태]=[최소, 최대] */
+  crews: { name: string; has: boolean[]; range: ([number, number] | null)[][] }[];
+  /** 차지 바로 아래 서브 자리를 볼 수 있는 사람(차지 가능자, 섹터 1, 예외 섹터 1)과 차지까지 합쳐 필요한 수 [d][상태]. 0=보지 않음 */
+  upper: { has: boolean[]; want: number[][]; /** 근무조마다 평균 몇 명이 나올 수 있는지 */ mean: number };
   /** [섹터] 지금 설정에서 고르게 나눴을 때의 평균 OFF 수. 상위 섹터 일을 하위가 대신할 수 없어 생기는 차이가 들어 있다 */
   sectorOff: (number | null)[];
   /** 전체를 고르게 나눴을 때 한 사람이 가질 OFF 수의 범위. 비교하지 않는 사람은 null */
@@ -200,7 +204,9 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
   const offPools = s.sectors.map((_, k) => pool.filter((i) => canBase[i] && nurses[i].sector === k + 1));
   const needOf = days.map((_, t) => [null, ...s.duties.map((d) => (d.custom ? null : s.needs[d.id]?.[types[t]] ?? null))]);
   const asDay = nurses.map((n, i) => n.counted === true && !canBase[i]);
-  const { goal, sectorOff } = sectorGoals();
+  const officeAt = (t: number) => nurses.filter((_x, i) => asDay[i] && (fixed[i][t] > 0 || (fixed[i][t] < 0 && types[t] === 'weekday'))).length;
+  const { goal, sectorOff, work } = sectorGoals();
+  const { crews, upper } = crewGoals();
   const offRange = nurses.map((n, i): [number, number] | null => {
     const x = sectorOff[n.sector - 1];
     return x == null || target[i] != null || !offPools[n.sector - 1]?.includes(i) ? null : [Math.floor(x + 0.05), Math.ceil(x - 0.05)];
@@ -211,7 +217,7 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
    * 설정이 같은 날은 모두 같은 수가 되고, 남는 자리는 본래 인원에 견주어 일이 적은 섹터에 준다.
    * 상위는 하위를 대신할 수 있지만 반대는 안 되므로, 상위 섹터의 일이 전체 평균을 넘게 되는 자리는 하위로 내린다.
    */
-  function sectorGoals(): { goal: number[][][]; sectorOff: (number | null)[] } {
+  function sectorGoals(): { goal: number[][][]; sectorOff: (number | null)[]; work: number[] } {
     const K = s.sectors.length, seat = s.chargeSeat === 'separate';
     // 휴가와 인원에 세지 않는 날을 뺀 날수. 파트타임은 맡는 만큼을 일에서 미리 뺀다
     const open = nurses.map((_, i) => (canBase[i] ? part(i, (_d, t) => !shadow[i][t] && (fixed[i][t] !== 0 || offCount[i][t])) : 0));
@@ -228,7 +234,7 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
     const same = new Map<string, { at: { t: number; k: number; extra: number }[]; need: number[]; seats: number }>();
     days.forEach((_, t) => needOf[t].forEach((n, k) => {
       if (!n) return;
-      const office = k === st('D') ? nurses.filter((_x, i) => asDay[i] && (fixed[i][t] > 0 || (fixed[i][t] < 0 && types[t] === 'weekday'))).length : 0;
+      const office = k === st('D') ? officeAt(t) : 0;
       const g = Array.from({ length: K }, (_x, j) => n.sectors[j] ?? 0), seats = seat ? n.charge : 0, key = [k, seats, ...g].join();
       if (!same.has(key)) same.set(key, { at: [], need: g, seats });
       same.get(key)!.at.push({ t, k, extra: n.base - office - seats - g.reduce((a, b) => a + b, 0) });
@@ -238,17 +244,21 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
     const out = days.map(() => Array.from({ length: S + 1 }, () => Array<number>(K).fill(0)));
     const total = load.reduce((a, b) => a + b, 0) + groups.reduce((a, g) => a + g.at.reduce((x, d) => x + Math.max(0, d.extra), 0), 0);
     const share = total / Math.max(1, roomTo[K - 1]);
+    // 듀티마다도 따로 본다. 한 듀티에만 상위 섹터 자리를 몰아 주면 데이·나이트를 고르게 나눌 수 없다
+    const ofDuty = Array.from({ length: S + 1 }, () => ({ load: Array<number>(K).fill(0), total: 0 }));
+    for (const g of groups) for (const { k, extra } of g.at) { g.need.forEach((v, j) => { ofDuty[k].load[j] += v + (chiefs ? (g.seats * chief[j]) / chiefs : 0); }); ofDuty[k].total += g.need.reduce((a, b) => a + b, 0) + g.seats + Math.max(0, extra); }
     for (const g of groups) {
       for (const { t, k } of g.at) out[t][k] = [...g.need];
       for (let x = 0; ; x++) {
         const more = g.at.filter((d) => d.extra > x);
         if (!more.length) break;
         // j에 자리를 더해도 j부터 아래 어느 곳까지 묶어 봐도 평균보다 일이 많아지지 않는지
-        const fits = (j: number) => { let sum = 0; return load.every((v, i) => { sum += v; return i < j || i === K - 1 || sum + more.length <= (share + 0.02) * roomTo[i]; }); };
+        const under = (list: number[], rate: number, j: number) => { let sum = 0; return list.every((v, i) => { sum += v; return i < j || i === K - 1 || sum + more.length <= (rate + 0.02) * roomTo[i]; }); };
+        const own = ofDuty[more[0].k], fits = (j: number) => under(load, share, j) && under(own.load, own.total / Math.max(1, roomTo[K - 1]), j);
         let best = room.findLastIndex((r) => r > 0), low = Infinity;
         if (best < 0) best = K - 1;
         room.forEach((r, j) => { const v = r && fits(j) ? (load[j] + more.length) / r : Infinity; if (v < low - 1e-9) { low = v; best = j; } });
-        load[best] += more.length;
+        load[best] += more.length; own.load[best] += more.length;
         for (const { t, k } of more) out[t][k][best]++;
       }
     }
@@ -271,7 +281,35 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
       const v = who.reduce((a, i) => a + off[reach[i]], 0) / who.length;
       return who.length && Number.isFinite(v) ? v : null;
     });
-    return { goal: out, sectorOff };
+    // 사람마다 예상 근무일수
+    const work = nurses.map((n, i) => (whole[i] ? Math.max(0, open[i] - (sectorOff[n.sector - 1] ?? 0) * Math.min(1, open[i] / T)) : avail[i]));
+    return { goal: out, sectorOff, work };
+  }
+
+  /** 사람마다 예상 근무일수를 맡을 수 있는 듀티에 나눠, 근무조마다 어느 묶음에서 몇 명이 나와야 고른지 정한다. */
+  function crewGoals(): Pick<Problem, 'crews' | 'upper'> {
+    const bases = dutyIds.map((_, k) => k + 1).filter((k) => base[k]);
+    const per = nurses.map((_, i) => {
+      const can = bases.filter((k) => allowed[i][k]), m = mix[i], gap = m?.pref ? Math.min(m.gap, work[i]) : 0;
+      return Array.from({ length: S + 1 }, (_x, k) => (can.includes(k) ? (work[i] - gap) / can.length + (k === m?.pref ? gap : 0) : 0));
+    });
+    const sum = (k: number, has: boolean[]) => per.reduce((a, w, i) => a + (has[i] ? w[k] : 0), 0), all = nurses.map(() => true);
+    const mean = (t: number, k: number, has: boolean[]) => {
+      const whole = sum(k, all), n = needOf[t][k];
+      return n && whole ? (sum(k, has) / whole) * Math.max(0, n.base - (k === st('D') ? officeAt(t) : 0)) : 0;
+    };
+    const chief = nurses.map((n, i) => n.charge === 'yes' && canBase[i]);
+    const crews = [{ name: '차지 가능자', has: chief }, ...s.sectors.map((name, j) => ({ name, has: nurses.map((n, i) => canBase[i] && !chief[i] && n.sector === j + 1) }))]
+      .filter((x) => x.has.some(Boolean))
+      .map((x) => ({ ...x, range: days.map((_, t) => Array.from({ length: S + 1 }, (_y, k): [number, number] | null => {
+        if (!needOf[t][k]) return null;
+        const v = mean(t, k, x.has);
+        return [Math.floor(v + 0.05), Math.ceil(v - 0.05)];
+      })) }));
+    const has = nurses.map((n, i) => canBase[i] && (n.charge !== 'no' || n.sector === 1 || n.exceptions.includes(1)));
+    const want = days.map((_, t) => Array.from({ length: S + 1 }, (_x, k) => { const n = needOf[t][k]; return n && n.charge > 0 && n.base > n.charge && s.sectors.length > 1 ? n.charge + 1 : 0; }));
+    const seats = want.flatMap((r, t) => r.flatMap((w, k) => (w ? [mean(t, k, has)] : [])));
+    return { crews, upper: { has, want, mean: seats.length ? seats.reduce((a, b) => a + b, 0) / seats.length : 0 } };
   }
   const rotating = pool.filter((i) => bases.every((k) => allowed[i][k]));
 
@@ -281,7 +319,7 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
     carry: codes.map((r) => Int8Array.from({ length: C }, (_, i) => (r[i] ? st(r[i]!) : 0))),
     carryOff: codes.map((r) => Uint8Array.from({ length: C }, (_, i) => (r[i] ? isOff(r[i]!) : 0))),
     carryKnown: codes.map((r) => Array.from({ length: C }, (_, i) => !!r[i])),
-    need: needOf, goal, sectorOff, offRange,
+    need: needOf, goal, sectorOff, offRange, crews, upper,
     shadow, training, asDay, day: st('D'), offGoal, mix, offPools, novice, noviceDay: days.map((_, t) => novice.some((r) => r[t])), target, capable, train,
     follows: nurses.flatMap((n, a) => {
       const b = n.preceptor ? index.get(n.preceptor.id) : undefined;

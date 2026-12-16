@@ -36,6 +36,8 @@ export function RulesTab({ store }: { store: Store }) {
         {Row({ id: 'staffBase', modes: SOFT, desc: '기본 인원보다 적거나 많은 사람 수만큼 벌점' })}
         {Row({ id: 'sectorNeed', desc: '섹터마다 필요한 인원을 채움' })}
         {Row({ id: 'sectorEven', modes: SOFT, desc: '같은 듀티의 섹터 인원을 날마다 일정하게 유지. 평소 인원은 기본 인원과 섹터별 근무자 수로 자동 계산' })}
+        {Row({ id: 'crewEven', modes: SOFT, desc: '차지 가능자, 섹터 1, 섹터 2…에서 근무마다 비슷한 수가 나오게 함. 알맞은 수는 사람 수로 자동 계산' })}
+        {Row({ id: 'subSeat', modes: SOFT, desc: '차지 다음 서브 자리를 차지 가능자나 섹터 1 사람이 맡음. 모자란 사람 수만큼 벌점' })}
         {Row({ id: 'charge', desc: '인원·섹터에서 정한 차지 인원을 채움' })}
         {Row({ id: 'trainee', desc: '한 듀티에 차지 트레이닝은 1명까지' })}
         {Row({ id: 'noviceMax', desc: '막 독립한 사람이 한 듀티에 몰리지 않게 함', children: <><Num label="듀티당 독립 초기 인원" min={1} max={9} value={k.novicePerDuty} onChange={(v) => edit((c) => { c.settings.constraints.novicePerDuty = v!; })} /> 명까지</> })}

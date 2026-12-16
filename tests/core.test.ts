@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultLeaves, sampleConfig } from '../src/core/defaults.ts';
+import { defaultLeaves, newNurse, sampleConfig } from '../src/core/defaults.ts';
 import { addDays, diffDays, dow, range } from '../src/core/dates.ts';
 import { dayType, exportHolidays, holidayName, importHolidays, missingYears, toggleHoliday } from '../src/core/holidays.ts';
 import { inputErrors } from '../src/core/precheck.ts';
 import { compile } from '../src/core/problem.ts';
 import { assignSectors } from '../src/core/sectors.ts';
-import { summarize } from '../src/core/summary.ts';
+import { blocks, summarize } from '../src/core/summary.ts';
 
 const cells = (spec: Record<string, number>) => Object.entries(spec).flatMap(([c, n]) => Array.from({ length: n }, () => ({ c })));
 const sum = (spec: Record<string, number>) => summarize(cells(spec), { duties: sampleConfig().settings.duties, leaveTypes: defaultLeaves() });
@@ -44,6 +44,15 @@ describe('날짜·공휴일', () => {
     const back = importHolidays(JSON.parse(JSON.stringify(exportHolidays(['2026'], ov))), {});
     for (const d of range('2026-01-01', '2026-12-31')) expect(holidayName(d, back)).toBe(holidayName(d, ov));
     expect(() => importHolidays({ x: 1 }, {})).toThrow();
+  });
+});
+
+describe('표의 묶음', () => {
+  it('마지막 차지 가능자까지 한 묶음, 그 아래는 섹터별이며 상근은 앞 묶음에 넣는다', () => {
+    const c = sampleConfig(), mk = (sector: number, charge: 'yes' | 'no' | 'train' = 'no', allowed: string[] = []) => newNurse({ sector, charge, allowed });
+    const show = (list: ReturnType<typeof mk>[]) => blocks(list, c.settings).map((b) => `${b.id}${b.name}`);
+    expect(show([mk(1, 'no', ['P']), mk(1, 'yes'), mk(2), mk(1, 'yes'), mk(1), mk(2, 'train'), mk(1, 'no', ['P']), mk(3)])).toEqual(['0차지', '0차지', '0차지', '0차지', '1섹터 1', '2섹터 2', '2섹터 2', '3섹터 3']);
+    expect(show([mk(1, 'no', ['P']), mk(2)])).toEqual(['0섹터 2', '0섹터 2']);
   });
 });
 

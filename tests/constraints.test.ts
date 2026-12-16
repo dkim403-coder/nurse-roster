@@ -175,6 +175,16 @@ describe('역할·쌍', () => {
     c.nurses[2].exceptions = c.nurses[3].exceptions = [1];
     expect(compile(c).sectorOff.slice(0, 2)).toEqual([2, 2]);
   });
+  it('근무마다 차지 가능자와 섹터별 사람이 고르게 섞이고, 서브는 섹터 1이 본다', () => {
+    const c = tiny([{ charge: 'yes' }, { charge: 'yes' }, {}, {}, { sector: 2 }, { sector: 2 }], 2);
+    c.settings.needs.D = sameNeeds(need(3, null, [1, 1, 0])); c.settings.needs.N = sameNeeds(need(0, null, [0, 0, 0]));
+    expect(counts(on(c, 'crewEven', 'soft'), 'D .', '. D', 'D .', '. D', 'D .', '. D')).toEqual({});
+    expect(counts(c, 'D .', '. D', 'D .', 'D .', '. D', '. D')).toEqual({ crewEven: 4 });
+    const d = on(structuredClone(c), 'subSeat', 'soft'); d.settings.constraints.rules.crewEven.mode = 'off';
+    expect(counts(d, 'D .', '. D', 'D .', '. .', '. D', '. D')).toEqual({ subSeat: 1 });
+    d.nurses[4].exceptions = [1];
+    expect(counts(d, 'D .', '. D', 'D .', '. .', '. D', '. D')).toEqual({});
+  });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);
     c.mentors = [{ junior: 'n0', senior: 'n1', mode: 'hard' }];

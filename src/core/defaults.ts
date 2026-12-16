@@ -27,6 +27,8 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     staffing: { mode: 'hard', weight: 100 },
     sectorNeed: { mode: 'hard', weight: 80 },
     sectorEven: { mode: 'soft', weight: 8 },
+    crewEven: { mode: 'soft', weight: 8 },
+    subSeat: { mode: 'soft', weight: 10 },
     sectorCover: { mode: 'soft', weight: 1 },
     sectorException: { mode: 'soft', weight: 8 },
     charge: { mode: 'hard', weight: 60 },

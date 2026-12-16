@@ -181,6 +181,14 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
         lp.le(tr, 1, R.trainee.mode, R.trainee.weight);
       }
 
+      const here = (has: boolean[]) => { const e = new Expr(); for (let n = 0; n < N; n++) if (has[n] && !p.shadow[n][t]) e.plus(is(n, C + t, s)); return e; };
+      if (R.crewEven.mode !== 'off') for (const g of p.crews) {
+        const [lo, hi] = g.range[t][s]!, up = here(g.has), down = new Expr().plus(up, -1);
+        up.c -= hi; down.c += lo;
+        lp.le([up, down], 0, R.crewEven.mode, R.crewEven.weight);
+      }
+      if (p.upper.want[t][s]) lp.le(new Expr().plus(here(p.upper.has), -1), -p.upper.want[t][s], R.subSeat.mode, R.subSeat.weight);
+
       if (R.sectorNeed.mode === 'off' && R.sectorEven.mode === 'off') continue;
       const usual = p.goal[t][s], want = need.sectors.slice(0, p.K).map((v, k) => Math.max(v, usual[k]));
       // 차지 자리에 앉아 섹터를 맡지 않는 사람. core/roles.ts의 pickRoles와 같은 규칙이다.
