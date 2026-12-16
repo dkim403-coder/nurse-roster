@@ -45,7 +45,7 @@ export function ResultTab({ store, gs }: { store: Store; gs: GenState }) {
         {failures.length > 0 && <FailurePanel f={failures.find((x) => x.proved) ?? failures[0]} config={config} count={failures.length} />}
       </Section>
 
-      {data.results.length > 0 && <Section title="후보안 비교" hint="보관하지 않은 후보는 다음에 생성할 때 지워집니다. 전월 이월에 쓸 근무표는 보관해 두세요.">
+      {data.results.length > 0 && <Section title="후보안 비교" hint="보관하지 않은 후보는 다음에 생성할 때 지워집니다. 다음 근무표의 직전 근무로 불러올 근무표는 보관해 두세요.">
         <Compare store={store} reports={reports} />
       </Section>}
       {current ? <RosterView key={current.id} store={store} result={current} cfg={configOf(current, config)} report={reports.get(current.id)!} />

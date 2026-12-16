@@ -75,7 +75,7 @@ export function NurseTab({ store }: { store: Store }) {
     <>
       <div className="seg big" role="group" aria-label="보기">
         <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}>근무자</button>
-        <button type="button" className={view === 'carry' ? 'on' : ''} aria-pressed={view === 'carry'} onClick={() => setView('carry')}>전월 이월</button>
+        <button type="button" className={view === 'carry' ? 'on' : ''} aria-pressed={view === 'carry'} onClick={() => setView('carry')}>직전 근무 입력</button>
       </div>
       {view === 'carry' ? <Carry store={store} /> : <div className="split">
         <Section title={`근무자 ${config.nurses.length}명`} actions={<>{picked.length > 0 && <button type="button" className="danger" onClick={removePicked}>선택한 {picked.length}명 삭제</button>}<button type="button" onClick={() => {
@@ -160,6 +160,10 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
         <Field label={`비고 (${s.pdf.remarkTitle})`}><input value={n.remark} onChange={(e) => set((x) => { x.remark = e.target.value; })} /></Field>
       </div>
 
+      <h3>직전 7일 근무</h3>
+      <div className="fields">{before(s).map((d) => <Field key={d} label={md(d)}><CarryPick store={store} nurse={n} day={d} /></Field>)}</div>
+      <p className="hint">근무표 시작 전에 실제로 한 근무입니다. 연속 근무와 나이트 후 오프를 이어서 계산합니다. 모두 한 번에 넣으려면 위쪽의 '직전 근무 입력'을 누르세요.</p>
+
       <h3>장기휴가</h3>
       <div className="stack">
         {n.longLeaves.map((l, i) => <div className="set" key={i}>
@@ -241,7 +245,7 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
             if (confirm(`고정 듀티와 파트타임을 뺀 ${target.length}명의 주간 갯수를 이 설정으로 덮어쓸까요?`)) edit((c) => { for (const x of c.nurses) if (target.some((t) => t.id === x.id)) x.weekly = structuredClone(n.weekly); });
           }}>다른 근무자에게도 적용</button>}
         </div>
-        <p className="hint">기간 양 끝에서 잘린 주는 '이하'만 판정합니다. 첫 주는 전월 이월을 입력하면 모두 판정합니다.</p>
+        <p className="hint">기간 양 끝에서 잘린 주는 '이하'만 판정합니다. 첫 주는 직전 근무를 입력하면 모두 판정합니다.</p>
       </div>
 
       <h3>동반·기피 쌍</h3>
@@ -268,27 +272,34 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
   );
 }
 
+/** 시작일 직전 7일 */
+const before = (s: Settings) => range(addDays(s.start, -7), addDays(s.start, -1));
+
+function CarryPick({ store, nurse: n, day: d }: { store: Store; nurse: Nurse; day: string }) {
+  const { config, edit } = store, s = config.settings;
+  return <select aria-label={`${n.name} ${md(d)} 직전 근무`} value={config.carry[n.id]?.[d] ?? ''} onChange={(e) => edit((c) => { const r = (c.carry[n.id] ??= {}); if (e.target.value) r[d] = e.target.value; else delete r[d]; })}>
+    <option value="">-</option>{[...s.duties.map((x) => x.id), OFF, ...s.leaveTypes.map((x) => x.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}
+  </select>;
+}
+
 function Carry({ store }: { store: Store }) {
   const { config, data, edit } = store, s = config.settings;
-  const days = range(addDays(s.start, -7), addDays(s.start, -1));
+  const days = before(s);
   const usable = data.results.filter((r) => r.start <= days[6] && r.end >= days[0] && r.start < s.start);
   const [from, setFrom] = useState('');
   const source = usable.find((r) => r.id === from) ?? usable[0];
   return (
-    <Section title="시작 전 7일의 근무" hint="연속 근무, 듀티 전환, 나이트 후 오프, 첫 주의 주간 갯수를 판정할 때 씁니다. 비워 둔 날은 쉰 것으로 봅니다."
+    <Section title="직전 7일 근무" hint="이 앱으로 만들지 않은 근무표도 아래 칸에 직접 넣으면 됩니다. 연속 근무, 듀티 전환, 나이트 후 오프, 첫 주의 주간 갯수를 판정할 때 씁니다. 비워 둔 날은 쉰 것으로 봅니다."
       actions={<>
         {source ? <><select aria-label="이전 결과" value={source.id} onChange={(e) => setFrom(e.target.value)}>{usable.map((r) => <option key={r.id} value={r.id}>{r.name} ({md(r.start)}~{md(r.end)})</option>)}</select>
           <button type="button" onClick={() => edit((c) => {
             const list = range(source.start, source.end);
             for (const n of c.nurses) for (const d of days) { const cell = source.roster[n.id]?.[list.indexOf(d)]; if (cell?.c) (c.carry[n.id] ??= {})[d] = cell.c; }
-          })}>이전 결과에서 불러오기</button></> : <span className="muted">이 기간 직전에 이어지는 저장된 결과가 없습니다.</span>}
-        <button type="button" className="quiet" onClick={() => { if (confirm('이월 입력을 모두 지울까요?')) edit((c) => { c.carry = {}; }); }}>모두 지우기</button>
+          })}>이전 결과에서 불러오기</button></> : <span className="muted">불러올 이전 결과가 없습니다. 아래에 직접 입력하세요.</span>}
+        <button type="button" className="quiet" onClick={() => { if (confirm('직전 근무 입력을 모두 지울까요?')) edit((c) => { c.carry = {}; }); }}>모두 지우기</button>
       </>}>
       <div className="scroll"><table className="form"><thead><tr><th>이름</th>{days.map((d) => <th key={d}>{md(d)}</th>)}</tr></thead><tbody>
-        {config.nurses.map((n) => <tr key={n.id}><th scope="row">{n.name}</th>{days.map((d) => <td key={d}>
-          <select aria-label={`${n.name} ${md(d)}`} value={config.carry[n.id]?.[d] ?? ''} onChange={(e) => edit((c) => { const r = (c.carry[n.id] ??= {}); if (e.target.value) r[d] = e.target.value; else delete r[d]; })}>
-            <option value="">-</option>{[...s.duties.map((x) => x.id), OFF, ...s.leaveTypes.map((x) => x.id)].map((c) => <option key={c} value={c}>{cellLabel(c, s)}</option>)}
-          </select></td>)}</tr>)}
+        {config.nurses.map((n) => <tr key={n.id}><th scope="row">{n.name}</th>{days.map((d) => <td key={d}><CarryPick store={store} nurse={n} day={d} /></td>)}</tr>)}
       </tbody></table></div>
     </Section>
   );
