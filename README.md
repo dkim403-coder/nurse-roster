@@ -2,9 +2,9 @@
 
 서버 없이 브라우저에서만 동작하는 React + TypeScript 웹앱입니다. 자료는 브라우저의 localStorage에만 저장됩니다.
 
-앱 주소: https://dkim403-coder.github.io/nurse-roster/
+앱 주소: https://duty-maker.pages.dev/
 
-`main`에 올리면 GitHub Actions가 테스트와 빌드를 거쳐 자동으로 배포합니다. 실제 근무자 이름이 든 파일은 저장소에 올리지 마세요.
+`main`에 올리면 Cloudflare Pages가 자동으로 빌드해 배포합니다. GitHub Actions의 테스트는 배포와 따로 돌고 실패해도 배포를 막지 않으므로, 올리기 전에 `npm test`를 먼저 돌리세요. 실제 근무자 이름이 든 파일은 저장소에 올리지 마세요.
 
 ## 실행
 
