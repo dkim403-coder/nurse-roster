@@ -3,7 +3,7 @@ import { DOW, dow, md, range } from '../core/dates.ts';
 import { check, describe, overMax } from '../core/evaluate.ts';
 import { holidayName } from '../core/holidays.ts';
 import { inputErrors } from '../core/precheck.ts';
-import { markRoles } from '../core/roles.ts';
+import { lineup, markRoles } from '../core/roles.ts';
 import { cap, compile, sectorKind } from '../core/problem.ts';
 import { cellLabel, groupOf, summarize } from '../core/summary.ts';
 import type { Cell, Config, Result, Violation } from '../core/types.ts';
@@ -90,6 +90,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
   const [sel, setSel] = useState<{ n: string; t: number } | null>(null);
   const [focus, setFocus] = useState<Violation | null>(null);
   const [pdf, setPdf] = useState(false);
+  const [tip, setTip] = useState<{ t: number; box: DOMRect } | null>(null);
   const table = useRef<HTMLTableElement>(null);
   const red = days.map((d) => dow(d) === 0 || !!holidayName(d, s.holidayOverrides));
   const row = (id: string) => result.roster[id] ?? days.map(() => ({ c: '' }));
@@ -154,6 +155,8 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
   const base = s.duties.filter((d) => !d.custom);
   const hi = (n: string, t: number) => focus && focus.dates.includes(days[t]) && (!focus.nurses.length || focus.nurses.includes(n));
   const total = report.penalty;
+  // 날짜에 마우스를 올리거나 초점을 두면 그날 배치를 보여준다
+  const hover = (t: number) => ({ onMouseEnter: (e: React.MouseEvent) => setTip({ t, box: e.currentTarget.getBoundingClientRect() }), onMouseLeave: () => setTip(null) });
 
   return (
     <Section title={result.name} actions={<>
@@ -180,9 +183,9 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
       <div className="result">
         <div className="scroll roster"><table ref={table} onKeyDown={key}>
           <thead>
-            <tr><th className="who" rowSpan={2}>이름</th>{days.map((d, t) => <th key={d} className={red[t] ? 'red' : ''} title={[holidayName(d, s.holidayOverrides), s.memos[d]].filter(Boolean).join(' / ')}>{+d.slice(8)}</th>)}
+            <tr><th className="who" rowSpan={2}>이름</th>{days.map((d, t) => <th key={d} className={red[t] ? 'red' : ''} {...hover(t)}><button type="button" aria-label={`${md(d)} 배치 보기`} aria-describedby={tip?.t === t ? 'day-tip' : undefined} onFocus={(e) => setTip({ t, box: e.currentTarget.getBoundingClientRect() })} onBlur={() => setTip(null)}>{+d.slice(8)}</button></th>)}
               {s.duties.map((d) => <th className="sum" rowSpan={2} key={d.id}>{d.short}</th>)}{leaveCols.map((l) => <th className="sum" rowSpan={2} key={l.id}>{l.label}</th>)}<th className="sum">기준 {s.refOff}</th><th className="sum red">{s.refHours}</th></tr>
-            <tr>{days.map((d, t) => <th key={d} className={red[t] ? 'red' : ''}>{DOW[dow(d)]}</th>)}<th className="sum">OFF</th><th className="sum">근무시간</th></tr>
+            <tr>{days.map((d, t) => <th key={d} className={red[t] ? 'red' : ''} {...hover(t)}>{DOW[dow(d)]}</th>)}<th className="sum">OFF</th><th className="sum">근무시간</th></tr>
           </thead>
           <tbody>
             {p.nurses.map((n, i) => {
@@ -194,7 +197,7 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
                   const cls = [red[t] && 'redcol', wish && 'wish', c.lock && 'lock', c.rnd && 'rnd', mark !== undefined && (mark ? 'vh' : 'vs'), hi(n.id, t) && 'hi', sel?.n === n.id && sel.t === t && 'cur'].filter(Boolean).join(' ');
                   return <td key={t} className={cls} style={d && !wish ? { background: d.color } : undefined}>
                     <button type="button" data-k={`${n.id}|${t}`} tabIndex={sel ? (sel.n === n.id && sel.t === t ? 0 : -1) : i === 0 && t === 0 ? 0 : -1} aria-label={`${n.name} ${md(days[t])} ${c.c ? cellLabel(c.c, s) : '빈 칸'}${c.s ? ` 섹터 ${c.s}` : ''}${c.r ? ` ${ROLE[c.r]}` : ''}${p.shadow[i][t] && d ? (p.training[i][t] ? ' 프리셉터 기간' : ' 인원 제외') : ''}${p.novice[i][t] && d ? ' 독립 초기' : ''}${c.lock ? ' 고정됨' : ''}`} onClick={() => setSel({ n: n.id, t })}>
-                      {c.c ? cellLabel(c.c, s) : '?'}{p.shadow[i][t] && d ? <sub className="role">{p.training[i][t] ? '프' : '외'}</sub> : <>{c.s && d ? <sub>{c.s}</sub> : null}{c.r && d ? <sub className={`role r${c.r}`}>{ROLE[c.r][0]}</sub> : null}{p.novice[i][t] && d ? <sub className="role rS">독</sub> : null}</>}</button></td>;
+                      {c.c ? cellLabel(c.c, s) : '?'}</button></td>;
                 })}
                 {s.duties.map((d) => <td className="sum" key={d.id}>{sum.duty[d.id] ?? 0}</td>)}{leaveCols.map((l) => <td className="sum" key={l.id}>{sum.leave[l.id] ?? 0}</td>)}<td className="sum">{sum.off}</td><td className="sum">{sum.hours}</td>
               </tr>;
@@ -225,10 +228,22 @@ function RosterView({ store, result, cfg, report }: { store: Store; result: Resu
           })}
         </aside>
       </div>
-      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 칸의 작은 숫자는 섹터, 차는 차지, 서는 서브차지, 트는 차지 트레이닝, 프는 프리셉터 기간, 독은 독립 초기, 외는 인원 제외입니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
+      <p className="legend"><i className="k wish" />희망 오프·휴가 <i className="k lock" />고정 <i className="k rnd" />랜덤 오프 <i className="k vh" />Hard 위반 <i className="k vs" />Soft 위반. 날짜에 마우스를 올리면 그날 차지와 자리 순서가 나옵니다. 합계 줄의 노란 칸은 기본 인원과 다른 날입니다.</p>
+      {tip && days[tip.t] && <DayTip box={tip.box} title={[md(days[tip.t]), holidayName(days[tip.t], s.holidayOverrides), s.memos[days[tip.t]]].filter(Boolean).join(' / ')}
+        duties={base.map((d) => ({ name: d.name, color: d.color, list: lineup(p, tip.t, p.dutyIds.indexOf(d.id) + 1, (n) => row(p.nurses[n].id)[tip.t] ?? { c: '' }) }))} />}
       {pdf && <PdfDialog store={store} cfg={cfg} result={result} hard={report.hard} onClose={() => setPdf(false)} />}
     </Section>
   );
+}
+
+/** 그날 듀티마다 누가 어느 자리인지 보여주는 상자. 아래 자리가 모자라면 날짜 위쪽에 띄운다. */
+function DayTip({ box, title, duties }: { box: DOMRect; title: string; duties: { name: string; color: string; list: { label: string; name: string }[] }[] }) {
+  const up = box.bottom > window.innerHeight * 0.6;
+  return <div id="day-tip" role="tooltip" className="daytip" style={{ left: `clamp(8px, ${box.left}px, calc(100vw - ${duties.length * 160 + 40}px))`, ...(up ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 30 }) }}>
+    <b>{title}</b>
+    <div>{duties.map((d) => <section key={d.name}><h4 style={{ background: d.color }}>{d.name}</h4>
+      {d.list.length ? <dl>{d.list.map((x, i) => <div key={i}><dt>{x.label}</dt><dd>{x.name}</dd></div>)}</dl> : <p className="muted">근무자 없음</p>}</section>)}</div>
+  </div>;
 }
 const ROLE = { C: '차지', S: '서브차지', T: '트레이닝 차지' } as const;
 const cellName = (id: string, c: Config) => c.settings.leaveTypes.find((l) => l.id === id)?.name ?? id;

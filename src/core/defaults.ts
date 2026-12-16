@@ -82,7 +82,7 @@ export const defaultSettings = (mode: 2 | 3): Settings => ({
   refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'], chargeSeat: 'shared', groups: [],
   needs: Object.fromEntries(baseDuties(mode).map((d) => [d.id, sameNeeds(need(5, null, [1, 2, 2], 6))])),
   leaveTypes: defaultLeaves(), constraints: defaultConstraints(mode), holidayOverrides: {}, memos: {},
-  pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26', showRoles: false },
+  pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26' },
   engine: { kind: 'auto', candidates: 3, timeLimit: 20 },
 });
 

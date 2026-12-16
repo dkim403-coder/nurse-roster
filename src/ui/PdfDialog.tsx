@@ -44,7 +44,6 @@ export function PdfDialog({ store, cfg, result, hard, onClose }: { store: Store;
         <Field label="확정일 (예: 11/26)"><input value={live.confirmDate} onChange={(e) => set((p) => { p.confirmDate = e.target.value; })} /></Field>
         <Field label="비고 열 이름"><input value={live.remarkTitle} onChange={(e) => set((p) => { p.remarkTitle = e.target.value; })} /></Field>
         <div className="set"><span className="cap">휴가 집계 열</span>{cfg.settings.leaveTypes.map((l) => <Check key={l.id} checked={live.leaveColumns.includes(l.id)} onChange={(b) => set((p) => { p.leaveColumns = cfg.settings.leaveTypes.map((x) => x.id).filter((id) => (id === l.id ? b : p.leaveColumns.includes(id))); })}>{l.label}</Check>)}</div>
-        <Check checked={live.showRoles} onChange={(b) => set((p) => { p.showRoles = b; })}>차지·서브차지 표시</Check>
         {url && <a className="button primary" href={url} download={name}>PDF 내려받기</a>}
       </div>
       {hard > 0 && <p className="warn">이 근무표는 Hard 제약을 {hard}건 어기고 있습니다.</p>}

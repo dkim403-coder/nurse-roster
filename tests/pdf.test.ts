@@ -21,6 +21,11 @@ describe('PDF', () => {
     const { roster } = await generate({ cfg: c, seed: 1 }, async () => { throw new Error('unused'); });
     const doc = buildPdf(c, roster, c.settings.start, c.settings.end, fonts), out = doc.output('arraybuffer');
     expect(doc.getNumberOfPages()).toBe(1);
+    // 역할과 섹터는 PDF에 나오지 않는다: 지우고 만들어도 내용이 같다
+    const plain = Object.fromEntries(Object.entries(roster).map(([id, r]) => [id, r.map(({ c }) => ({ c }))]));
+    const text = (d: typeof doc) => JSON.stringify((d.internal as unknown as { pages: string[][] }).pages);
+    expect(Object.values(roster).flat().some((x) => x.r === 'C' && x.s)).toBe(true);
+    expect(text(buildPdf(c, plain, c.settings.start, c.settings.end, fonts))).toBe(text(doc));
     expect(pages(out)).toBe(1);
     expect([Math.round(doc.internal.pageSize.getWidth()), Math.round(doc.internal.pageSize.getHeight())]).toEqual([297, 210]);
     expect(Buffer.from(out).toString('latin1')).toContain('/FontFile2');

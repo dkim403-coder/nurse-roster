@@ -32,6 +32,21 @@ export function markRoles(p: Problem, t: number, k: number, cell: (n: number) =>
   if (trainee < 0 && seats.length) { const sub = who.find((n) => cell(n).s === 1 && !cell(n).r); if (sub !== undefined) cell(sub).r = 'S'; }
 }
 
+/**
+ * 한 근무조를 자리 순서대로 적는다: 차지, 서브, 그다음은 섹터 순서로 3, 4, …
+ * 차지 트레이닝이면 트레이닝 받는 사람이 차지, 원래 차지가 서브다. 섹터 1에 차지만 있는 날은 바로 아래 자리를 서브로 적는다. 인원에 세지 않는 사람은 맨 뒤에 따로 적는다.
+ */
+export function lineup(p: Problem, t: number, k: number, cell: (n: number) => Cell): { label: string; name: string }[] {
+  const all = p.nurses.map((_, n) => n).filter((n) => cell(n).c === p.dutyIds[k - 1]), who = all.filter((n) => !p.shadow[n][t]);
+  const rank = (n: number) => ({ T: 0, C: 1, S: 2 })[cell(n).r!] ?? 3;
+  who.sort((a, b) => rank(a) - rank(b) || (cell(a).s ?? 99) - (cell(b).s ?? 99) || a - b);
+  const top = who.filter((n) => rank(n) < 2).length;
+  return [
+    ...who.map((n, i) => ({ label: i < top ? '차지' : top && i === top ? '서브' : `${i + 1}`, name: p.nurses[n].name })),
+    ...all.filter((n) => p.shadow[n][t]).map((n) => ({ label: p.training[n][t] ? '프리셉터 기간' : '인원 제외', name: p.nurses[n].name })),
+  ];
+}
+
 /** 역할이 없던 때 저장한 근무표에 역할을 채운다. */
 export function ensureRoles(p: Problem, roster: Roster): Roster {
   const out = structuredClone(roster);

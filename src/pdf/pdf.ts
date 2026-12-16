@@ -92,7 +92,7 @@ export function buildPdf(cfg: Config, roster: Roster, start: string, end: string
     return [cell(titleOf(active, i), wTitle), cell(n.name, wName),
       ...days.map((d, t) => {
         const c = cells[t]?.c ?? '', e = n.entries[d], wish = e?.wish && e.code === c;
-        return cell(c ? cellLabel(c, s) + (s.pdf.showRoles && cells[t].r ? { C: '차', S: '서', T: '트' }[cells[t].r!] : '') : '', wDay, wish ? { fillColor: WISH } : dayFill(t));
+        return cell(c ? cellLabel(c, s) : '', wDay, wish ? { fillColor: WISH } : dayFill(t));
       }),
       ...[...s.duties.map((d) => sum.duty[d.id] ?? 0), ...leaves.map((l) => sum.leave[l.id] ?? 0), sum.off, sum.hours, n.remark].map((x, j) => cell(x, tail[j]))];
   });

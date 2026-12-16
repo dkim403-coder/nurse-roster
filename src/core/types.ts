@@ -63,7 +63,7 @@ export interface Settings {
   constraints: Constraints;
   holidayOverrides: Record<string, { on: boolean; name: string }>;
   memos: Record<string, string>;
-  pdf: { leaveColumns: string[]; remarkTitle: string; confirmDate: string; showRoles: boolean };
+  pdf: { leaveColumns: string[]; remarkTitle: string; confirmDate: string };
   engine: { kind: 'auto' | 'milp' | 'heuristic'; candidates: number; timeLimit: number };
 }
 

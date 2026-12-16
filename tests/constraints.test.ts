@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { need, sameNeeds } from '../src/core/defaults.ts';
 import { compile } from '../src/core/problem.ts';
-import { counts, on, run, tiny } from './helpers.ts';
+import { ensureRoles, lineup } from '../src/core/roles.ts';
+import { counts, on, run, sheet, tiny } from './helpers.ts';
 
 describe('인원·섹터', () => {
   it('듀티당 최소·최대 인원', () => {
@@ -57,6 +58,16 @@ describe('역할·쌍', () => {
   it('한 듀티에 트레이닝은 1명까지', () => {
     const c = on(tiny([{ charge: 'yes' }, { charge: 'train' }, { charge: 'train' }], 1), 'trainee', 'soft');
     expect(counts(c, 'D/1/S', 'D/1/T', 'D')).toEqual({ trainee: 1 });
+  });
+  it('날짜 박스는 차지, 서브, 3, 4 순으로 적고 트레이닝이면 받는 사람을 차지로 적는다', () => {
+    const c = tiny([{ charge: 'yes' }, {}, { sector: 3 }, { sector: 2 }, { charge: 'train', sector: 2 }, { preceptor: { id: 'n1', from: '', to: '', mode: 'hard' } }], 2);
+    const p = compile(c), r = ensureRoles(p, sheet(c, 'D D', 'D D', 'D D', 'D D', '. D', 'D .'));
+    const show = (t: number) => lineup(p, t, 1, (n) => r[p.nurses[n].id][t]).map((x) => `${x.label}:${x.name.slice(-1)}`);
+    expect(show(0)).toEqual(['차지:0', '서브:1', '3:3', '4:2', '프리셉터 기간:5']);
+    expect(show(1)).toEqual(['차지:4', '서브:0', '3:1', '4:3', '5:2']);
+    expect(lineup(p, 0, 2, (n) => r[p.nurses[n].id][0])).toEqual([]);
+    const q = ensureRoles(p, sheet(c, 'D .', '. .', 'D .', 'D .', '. .', '. .')); // 섹터 1에 차지뿐이면 다음 자리가 서브
+    expect(lineup(p, 0, 1, (n) => q[p.nurses[n].id][0]).map((x) => x.label + x.name.slice(-1))).toEqual(['차지0', '서브3', '32']);
   });
   it('별도 차지 자리는 섹터 인원에 세지 않고, 서브차지는 섹터 1을 채운다', () => {
     const c = on(tiny([{ charge: 'yes', sector: 2 }, { charge: 'train', sector: 2 }, { sector: 2 }], 1), 'sectorNeed');
