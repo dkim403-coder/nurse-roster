@@ -144,6 +144,7 @@ describe('생성', () => {
     cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 10 };
     const p = compile(cfg), out = await generate({ cfg, seed: 3 }, solver), rep = check(p, out.roster);
     expect(p.target[10]).toBe(14); // 168시간 / 12시간
+    expect(p.offRange[10]).toBeNull(); // 근무일수 목표와 부딪히지 않게 전체 OFF 균등에서는 뺀다
     expect(out.ok).toBe(true);
     expect(rep.hard).toBe(0);
     expect(rep.violations.filter((v) => v.rule === 'noviceOff')).toEqual([]);
@@ -169,6 +170,17 @@ describe('생성', () => {
     const few = await generate({ cfg, seed: 1 }, solver);
     expect(few.ok).toBe(true);
     expect(check(compile(cfg), few.roster).violations.filter((v) => v.rule === 'staffBase').length).toBeGreaterThan(0);
+  }, 40000);
+
+  it('하위 섹터 일이 많아도 섹터끼리 OFF가 벌어지지 않는다', async () => {
+    const cfg = sampleConfig(), s = cfg.settings;
+    s.refOff = 14;
+    s.needs = { D: sameNeeds(need(6, null, [1, 2, 3], 7)), N: sameNeeds(need(5, null, [1, 1, 3], 6)) };
+    s.engine = { kind: 'auto', candidates: 1, timeLimit: 10 };
+    const out = await generate({ cfg, seed: 1 }, solver), p = compile(cfg);
+    expect(out.ok).toBe(true);
+    const mean = p.offPools.map((g) => g.reduce((a, i) => a + out.roster[p.nurses[i].id].filter((c) => c.c === 'OFF').length, 0) / g.length);
+    expect(Math.max(...mean) - Math.min(...mean)).toBeLessThan(1.2);
   }, 40000);
 
   it('해가 없으면 증명하고 걸리는 날짜와 근무자를 알려준다', async () => {

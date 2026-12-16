@@ -1,4 +1,6 @@
-import { cap } from '../core/problem.ts';
+import { useMemo } from 'react';
+import { range } from '../core/dates.ts';
+import { cap, compile } from '../core/problem.ts';
 import type { DayType } from '../core/types.ts';
 import { Field, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
@@ -13,6 +15,8 @@ export function StaffTab({ store }: { store: Store }) {
     for (const n of Object.values(t.needs)) for (const [ty] of TYPES) n[ty].sectors = t.sectors.map((_, i) => n[ty].sectors[i] ?? 0);
     for (const n of c.nurses) { n.sector = Math.min(n.sector, k); n.exceptions = n.exceptions.filter((x) => x < n.sector); }
   });
+  const offs = useMemo(() => { const n = range(s.start, s.end).length; return n > 0 && n <= 92 ? compile(config).sectorOff : []; }, [config]);
+  const known = offs.flatMap((x, i) => (x == null ? [] : [{ x, i }])).sort((a, b) => a.x - b.x), low = known[0], high = known[known.length - 1];
   return (
     <>
       <Section title="섹터" hint="자리 순서는 차지, 섹터 1(서브차지), 섹터 2 순입니다. 번호가 작을수록 상위 섹터입니다. 상위 섹터 담당자는 하위 섹터를 모두 커버할 수 있고, 반대는 예외 섹터로 지정한 경우에만 됩니다.">
@@ -40,6 +44,8 @@ export function StaffTab({ store }: { store: Store }) {
             </tr>;
           }))}
         </tbody></table></div>
+        {known.length > 1 && <p className="hint">지금 설정에서 한 사람의 예상 OFF: {known.slice().sort((a, b) => a.i - b.i).map(({ x, i }) => `${s.sectors[i]} 약 ${x.toFixed(1)}개`).join(', ')}</p>}
+        {known.length > 1 && high.x - low.x > 1.5 && <p className="warn">{s.sectors[low.i]}의 OFF가 {s.sectors[high.i]}보다 약 {(high.x - low.x).toFixed(1)}개 적게 나옵니다. {s.sectors[low.i]}에 필요한 자리가 근무자 수에 비해 많고, 하위 섹터 사람은 그 자리를 대신할 수 없기 때문입니다. {s.sectors[low.i]}의 필요 인원을 줄이거나, 하위 섹터 근무자에게 예외 섹터를 지정하면 차이가 줄어듭니다.</p>}
       </Section>
     </>
   );

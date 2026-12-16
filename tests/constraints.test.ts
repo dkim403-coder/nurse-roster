@@ -151,6 +151,19 @@ describe('역할·쌍', () => {
     expect(counts(c, 'D/1 D/1', 'D/2 D/2', 'D/2 D/2', '. .')).toEqual({});
     expect(counts(c, 'D/1 D/1', 'D/2 D/2', 'D/2 .', '. .')).toEqual({ sectorEven: 1 });
   });
+  it('섹터가 달라도 OFF를 고르게 나누고, 줄일 수 없는 차이는 따로 계산한다', () => {
+    const c = on(tiny([{ sector: 1 }, { sector: 1 }, { sector: 2 }, { sector: 2 }], 4), 'offEven', 'soft');
+    c.settings.needs.D = sameNeeds(need(2, null, [0, 2, 0])); c.settings.needs.N = sameNeeds(need(0, null, [0, 0, 0]));
+    // 하위 섹터 일이 많으면 상위가 나눠 맡아 모두 2개씩 쉰다
+    expect(compile(c).sectorOff.slice(0, 2)).toEqual([2, 2]);
+    expect(counts(c, 'D D . .', '. . D D', 'D D . .', '. . D D')).toEqual({});
+    expect(counts(c, '. . . .', '. . . .', 'D D D D', 'D D D D')).toEqual({ offEven: 8 });
+    // 상위 섹터 일이 많으면 하위가 대신할 수 없다. 예외 섹터를 주면 나눠 맡는다
+    c.settings.needs.D = sameNeeds(need(2, null, [2, 0, 0]));
+    expect(compile(c).sectorOff.slice(0, 2)).toEqual([0, 4]);
+    c.nurses[2].exceptions = c.nurses[3].exceptions = [1];
+    expect(compile(c).sectorOff.slice(0, 2)).toEqual([2, 2]);
+  });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);
     c.mentors = [{ junior: 'n0', senior: 'n1', mode: 'hard' }];

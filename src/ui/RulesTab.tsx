@@ -70,6 +70,7 @@ export function RulesTab({ store }: { store: Store }) {
         {Item({ id: 'weekly', desc: '근무자별 주간 오프·듀티 갯수' })}
         {Row({ id: 'workdays', desc: '근무자별 최소·최대 근무일수' })}
         {Row({ id: 'offGoal', modes: SOFT, desc: `사람마다 OFF를 기준 ${s.refOff}개에 맞춤. 다른 만큼 벌점` })}
+        {Row({ id: 'offEven', modes: SOFT, desc: '섹터와 상관없이 모든 사람의 OFF를 고르게. 인원으로 계산한 평균에서 벗어난 만큼 벌점' })}
         {Row({ id: 'fairOff', modes: SOFT, desc: '같은 섹터에서 OFF 최다와 최소의 차이가 1을 넘는 만큼 벌점' })}
         {Row({ id: 'offGap', desc: '같은 섹터에서 OFF 차이를 이 안으로 제한', children: <><Num label="섹터 내 OFF 최대 차이" min={1} max={31} value={k.offGap} onChange={(v) => edit((c) => { c.settings.constraints.offGap = v!; })} /> 개까지</> })}
         {Row({ id: 'noviceOff', desc: '독립 초기인 사람의 근무를 기준 OFF 수에 맞춤. 기준 근무시간은 넘기지 않음' })}

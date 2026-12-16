@@ -7,7 +7,7 @@ import { OFF } from './types.ts';
 
 export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty' | 'role' | 'preceptor', string> = {
   staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorEven: '섹터 인원 균등', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
-  charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', staffBase: '기본 인원', offGoal: '기준 OFF 수', fairOff: '섹터 내 OFF 균등', offGap: '섹터 내 OFF 최대 차이', dutyMix: '데이·나이트 비율', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
+  charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', staffBase: '기본 인원', offGoal: '기준 OFF 수', offEven: '전체 OFF 균등', fairOff: '섹터 내 OFF 균등', offGap: '섹터 내 OFF 최대 차이', dutyMix: '데이·나이트 비율', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
   minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
   fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
   mentor: '동반 지정', avoid: '기피 쌍', wish: '희망 오프·휴가', weekly: '주간 갯수',
@@ -111,11 +111,12 @@ export function rowCost(p: Problem, n: number, r: Int8Array, off: Uint8Array, si
 
   if (N.minDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, N.minDays - worked, () => [], () => `근무 ${worked}일 (최소 ${N.minDays}일)`);
   if (N.maxDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, worked - N.maxDays, () => [], () => `근무 ${worked}일 (최대 ${N.maxDays}일)`);
-  const want = p.offGoal[n];
-  if (want != null) {
+  const want = p.offGoal[n], range = p.offRange[n];
+  if (want != null || range) {
     let k = 0;
     for (let i = C; i < end; i++) if (!r[i] && off[i]) k++;
-    hit('offGoal', R.offGoal.mode, R.offGoal.weight, Math.abs(k - want), () => [], () => `OFF ${k}개 (기준 ${want}개)`);
+    if (want != null) hit('offGoal', R.offGoal.mode, R.offGoal.weight, Math.abs(k - want), () => [], () => `OFF ${k}개 (기준 ${want}개)`);
+    if (range) hit('offEven', R.offEven.mode, R.offEven.weight, Math.max(range[0] - k, k - range[1]), () => [], () => `OFF ${k}개 (고르게 나누면 ${range[0] === range[1] ? range[0] : `${range[0]}~${range[1]}`}개)`);
   }
   const mix = p.mix[n];
   if (mix && R.dutyMix.mode !== 'off') {

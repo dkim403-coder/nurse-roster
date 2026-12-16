@@ -132,12 +132,14 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
     const total = () => { const e = new Expr(); for (let t = 0; t < T; t++) e.plus(work(n, C + t)); return e; };
     if (nurse.minDays != null) lp.le(new Expr().plus(total(), -1), -nurse.minDays, R.workdays.mode, R.workdays.weight);
     if (nurse.maxDays != null) lp.le(total(), nurse.maxDays, R.workdays.mode, R.workdays.weight);
-    const want = p.offGoal[n];
-    if (want != null) {
-      const e = new Expr(); e.c = -want;
+    const want = p.offGoal[n], range = p.offRange[n];
+    const offs = (shift: number, sign = 1) => {
+      const e = new Expr(); e.c = -shift;
       for (let t = 0; t < T; t++) if (p.offCount[n][t]) e.plus(rest(n, C + t));
-      lp.le([e, new Expr().plus(e, -1)], 0, R.offGoal.mode, R.offGoal.weight);
-    }
+      return new Expr().plus(e, sign);
+    };
+    if (want != null) lp.le([offs(want), offs(want, -1)], 0, R.offGoal.mode, R.offGoal.weight);
+    if (range) lp.le([offs(range[1]), offs(range[0], -1)], 0, R.offEven.mode, R.offEven.weight);
     const mix = p.mix[n];
     if (mix) {
       const k = (s: number) => { const e = new Expr(); for (let t = 0; t < T; t++) e.plus(is(n, C + t, s)); return e; };

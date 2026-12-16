@@ -36,6 +36,7 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     noviceOff: { mode: 'soft', weight: 10 },
     staffBase: { mode: 'soft', weight: 30 },
     offGoal: { mode: 'soft', weight: 3 },
+    offEven: { mode: 'soft', weight: 6 },
     fairOff: { mode: 'soft', weight: 15 },
     offGap: { mode: 'hard', weight: 60 },
     dutyMix: { mode: 'soft', weight: 6 },
