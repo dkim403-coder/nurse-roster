@@ -99,6 +99,50 @@ describe('역할·쌍', () => {
     c.settings.refHours = 32; // 연차 8시간 + 3일
     expect(counts(c, 'D D . . . D annual')).toEqual({});
   });
+  it('기본 인원과 다른 만큼 벌점, 최대를 비우면 기본 인원이 상한', () => {
+    const c = on(on(tiny([{}, {}, {}], 1), 'staffing'), 'staffBase', 'soft');
+    c.settings.needs.D = sameNeeds(need(1, 3, [0, 0, 0], 2));
+    expect(counts(c, 'D', 'D', '.')).toEqual({});
+    expect(counts(c, 'D', '.', '.')).toEqual({ staffBase: 1 });
+    expect(counts(c, 'D', 'D', 'D')).toEqual({ staffBase: 1 });
+    c.settings.needs.D = sameNeeds(need(1, null, [0, 0, 0], 2));
+    expect(counts(c, 'D', 'D', 'D')).toEqual({ staffing: 1, staffBase: 1 });
+  });
+  it('OFF를 기준에 맞추고 섹터 안의 차이를 제한한다', () => {
+    const c = on(tiny([{ sector: 1 }, { sector: 1 }, { sector: 2 }], 5), 'offGoal', 'soft');
+    c.settings.refOff = 2;
+    expect(counts(c, 'D D D . .', 'D D . . .', 'D D D . .')).toEqual({ offGoal: 1 });
+    c.settings.constraints.rules.offGoal.mode = 'off';
+    on(on(c, 'fairOff', 'soft'), 'offGap');
+    expect(counts(c, 'D D D D .', 'D D D . .', '. . . . .')).toEqual({}); // 다른 섹터와는 비교하지 않는다
+    expect(counts(c, 'D D D D .', 'D D . . .', '. . . . .')).toEqual({ fairOff: 1 });
+    expect(counts(c, 'D D D D .', 'D . . . .', '. . . . .')).toEqual({ fairOff: 2, offGap: 1 });
+  });
+  it('듀티 비율: 균일, 선호, 전담', () => {
+    const c = on(tiny([{}], 6), 'dutyMix', 'soft');
+    expect(counts(c, 'D D N N N .')).toEqual({});
+    expect(counts(c, 'D N N N N .')).toEqual({ dutyMix: 2 });
+    c.nurses[0].prefer = { duty: 'N', gap: 3 };
+    expect(counts(c, 'D N N N N .')).toEqual({});
+    expect(counts(c, 'D D N N N .')).toEqual({ dutyMix: 1 });
+    c.nurses[0].prefer = null; c.nurses[0].allowed = ['N'];
+    expect(counts(c, 'N N N N . .')).toEqual({});
+    expect(counts(c, 'D N N N . .')).toEqual({ fixedDuty: 1 });
+  });
+  it('인원에서 제외하거나, 상근을 데이 인원에 넣는다', () => {
+    const c = on(tiny([{}, {}], 1), 'staffing');
+    c.settings.needs.D = sameNeeds(need(1, 1, [0, 0, 0]));
+    c.settings.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#fff', custom: true });
+    expect(counts(c, 'D', 'D')).toEqual({ staffing: 1 });
+    c.nurses[1].counted = false;
+    expect(counts(c, 'D', 'D')).toEqual({});
+    c.nurses[1].counted = null; c.nurses[1].allowed = ['P'];
+    expect(counts(c, 'D', 'P')).toEqual({});
+    expect(counts(c, '.', 'P')).toEqual({ staffing: 1 });
+    c.nurses[1].counted = true;
+    expect(counts(c, '.', 'P')).toEqual({});
+    expect(counts(c, 'D', 'P')).toEqual({ staffing: 1 });
+  });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);
     c.mentors = [{ junior: 'n0', senior: 'n1', mode: 'hard' }];

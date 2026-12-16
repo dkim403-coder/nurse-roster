@@ -13,10 +13,10 @@ export interface Duty {
 export interface LeaveType { id: string; name: string; label: string; hours: number; countsAsOff: boolean }
 
 export type DayType = 'weekday' | 'weekend' | 'holiday';
-export interface StaffNeed { min: number; max: number; /** 꼭 있어야 하는 차지 인원 */ charge: number; /** 섹터별 필요 인원 */ sectors: number[] }
+export interface StaffNeed { min: number; /** 평소에 맞추는 기본 인원 */ base: number; /** 비우면 기본 인원이 상한 */ max: number | null; /** 꼭 있어야 하는 차지 인원 */ charge: number; /** 섹터별 필요 인원 */ sectors: number[] }
 
 export const RULE_KEYS = [
-  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'trainee', 'noviceMax', 'noviceOver', 'noviceOff', 'maxConsecDuty', 'maxConsecTotal',
+  'staffing', 'sectorNeed', 'sectorCover', 'sectorException', 'charge', 'trainee', 'noviceMax', 'noviceOver', 'noviceOff', 'staffBase', 'offGoal', 'fairOff', 'offGap', 'dutyMix', 'maxConsecDuty', 'maxConsecTotal',
   'transition', 'minRest', 'nightOff', 'pattern', 'workdays', 'fairNight', 'fairWeekend', 'fairHoliday',
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
@@ -40,6 +40,8 @@ export interface Constraints {
   novicePerDuty: number;
   /** 독립 초기인 사람이 있을 때 최대 인원을 넘겨도 되는 수 */
   noviceExtra: number;
+  /** 같은 섹터 안에서 허용하는 OFF 수의 최대 차이 */
+  offGap: number;
 }
 
 export interface Settings {
@@ -89,6 +91,10 @@ export interface Nurse {
   preceptor: Preceptor | null;
   /** 독립 초기 기간. 최소 인원에는 세고 최대 인원에는 세지 않는다. 날짜를 비우면 근무표 기간 전체 */
   novice: { from: string; to: string } | null;
+  /** 듀티 인원에 셀지. null이면 기본(기본 듀티는 세고 상근 같은 추가 유형은 세지 않음). 추가 유형을 세면 데이 인원에 더한다 */
+  counted: boolean | null;
+  /** 선호 듀티. 다른 듀티보다 gap개 더 많게 맞춘다. null이면 균일 */
+  prefer: { duty: string; gap: number } | null;
   /** 배정 가능한 듀티. 빈 배열이면 기본 듀티 전체 */
   allowed: string[];
   randomOff: number;

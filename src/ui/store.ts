@@ -3,14 +3,16 @@ import { defaultSettings, newNurse, starterConfig } from '../core/defaults.ts';
 import { isDate } from '../core/dates.ts';
 import { compile } from '../core/problem.ts';
 import { ensureRoles } from '../core/roles.ts';
-import type { AppData, Config, Nurse, Result, Settings } from '../core/types.ts';
+import type { AppData, Config, Nurse, Result, Settings, StaffNeed } from '../core/types.ts';
 
 const KEY = 'nurse-roster-v1';
 
 // 차지가 켜고 끄는 값이던 때와 차지 인원이 없던 때의 자료를 지금 모양으로 바꾼다
 const nurse = (n: Nurse): Nurse => ({ ...newNurse(n), charge: (n.charge as unknown) === true ? 'yes' : n.charge === 'yes' || n.charge === 'train' ? n.charge : 'no' });
+// 기본 인원이 없던 때의 자료는 최소와 최대의 가운데(내림)를 기본으로 본다
+const one = (n: StaffNeed): StaffNeed => ({ ...n, charge: n.charge ?? 1, base: n.base ?? Math.floor((n.min + (n.max ?? n.min)) / 2), max: n.max ?? null });
 const needs = (x: Settings['needs']): Settings['needs'] => Object.fromEntries(Object.entries(x ?? {}).map(([id, t]) => [id, {
-  weekday: { ...t.weekday, charge: t.weekday.charge ?? 1 }, weekend: { ...t.weekend, charge: t.weekend.charge ?? 1 }, holiday: { ...t.holiday, charge: t.holiday.charge ?? 1 },
+  weekday: one(t.weekday), weekend: one(t.weekend), holiday: one(t.holiday),
 }]));
 
 /** 불러온 자료의 모양을 확인하고 빠진 항목은 기본값으로 채운다. */

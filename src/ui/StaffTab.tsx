@@ -1,3 +1,4 @@
+import { cap } from '../core/problem.ts';
 import type { DayType } from '../core/types.ts';
 import { Field, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
@@ -21,20 +22,21 @@ export function StaffTab({ store }: { store: Store }) {
           <Field label="차지 자리"><select value={s.chargeSeat} onChange={(e) => edit((c) => { c.settings.chargeSeat = e.target.value as typeof s.chargeSeat; })}><option value="separate">별도 자리 (섹터를 맡지 않음)</option><option value="shared">섹터 겸임 (차지도 섹터를 맡음)</option></select></Field>
         </div>
       </Section>
-      <Section title="듀티별 인원과 섹터별 필요 인원" hint="차지는 꼭 있어야 하는 차지 인원이고, 0이면 차지를 두지 않습니다. 차지는 근무자 목록에서 가장 위에 있는 차지 가능자가 맡습니다. 섹터 인원은 최소 필요 인원입니다. 남는 인원은 본래 섹터에 배치됩니다. 주말과 겹친 공휴일은 공휴일 기준을 씁니다.">
+      <Section title="듀티별 인원과 섹터별 필요 인원" hint="평소에는 기본 인원으로 맞춥니다. 근무표가 나오지 않을 때만 최소 인원까지 줄이고, 최대를 적었으면 그만큼까지 늘립니다. 최대를 비우면 기본 인원을 넘기지 않습니다. 차지는 꼭 있어야 하는 차지 인원이고, 0이면 차지를 두지 않습니다. 차지는 근무자 목록에서 가장 위에 있는 차지 가능자가 맡습니다. 섹터 인원은 최소 필요 인원입니다. 남는 인원은 본래 섹터에 배치됩니다. 주말과 겹친 공휴일은 공휴일 기준을 씁니다.">
         <div className="scroll"><table className="form"><thead>
-          <tr><th>듀티</th><th>날짜</th><th>최소</th><th>최대</th><th>차지</th>{s.sectors.map((x, i) => <th key={i}>{x}</th>)}<th>필요 합계</th></tr>
+          <tr><th>듀티</th><th>날짜</th><th>최소</th><th>기본</th><th>최대</th><th>차지</th>{s.sectors.map((x, i) => <th key={i}>{x}</th>)}<th>필요 합계</th></tr>
         </thead><tbody>
           {s.duties.filter((d) => !d.custom).map((d) => TYPES.map(([ty, label], j) => {
             const n = s.needs[d.id][ty], sum = n.sectors.reduce((a, b) => a + b, 0) + (s.chargeSeat === 'separate' ? n.charge : 0);
             return <tr key={d.id + ty} className={j === 0 ? 'first' : ''}>
               {j === 0 && <th rowSpan={3} scope="rowgroup"><i className="chip" style={{ background: d.color }}>{d.short}</i> {d.name}</th>}
               <td>{label}</td>
-              <td><Num label={`${d.name} ${label} 최소`} max={99} bad={n.min > n.max} value={n.min} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].min = v!; })} /></td>
-              <td><Num label={`${d.name} ${label} 최대`} max={99} bad={n.min > n.max} value={n.max} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].max = v!; })} /></td>
+              <td><Num label={`${d.name} ${label} 최소`} max={99} bad={n.min > n.base} value={n.min} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].min = v!; })} /></td>
+              <td><Num label={`${d.name} ${label} 기본`} max={99} bad={n.min > n.base || (n.max != null && n.base > n.max)} value={n.base} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].base = v!; })} /></td>
+              <td><Num label={`${d.name} ${label} 최대`} max={99} empty="없음" bad={n.max != null && n.base > n.max} value={n.max} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].max = v; })} /></td>
               <td><Num label={`${d.name} ${label} 차지`} max={9} value={n.charge} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].charge = v!; })} /></td>
               {s.sectors.map((x, i) => <td key={i}><Num label={`${d.name} ${label} ${x}`} max={99} value={n.sectors[i] ?? 0} onChange={(v) => edit((c) => { c.settings.needs[d.id][ty].sectors[i] = v!; })} /></td>)}
-              <td className={sum > n.max ? 'over' : ''}>{sum}{sum > n.max && ' (최대 초과)'}</td>
+              <td className={sum > cap(n) ? 'over' : ''}>{sum}{sum > cap(n) && ` (${n.max == null ? '기본' : '최대'} 초과)`}</td>
             </tr>;
           }))}
         </tbody></table></div>

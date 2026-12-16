@@ -1,4 +1,5 @@
-import { FAIR, dayCost, fairCost, fairHit, fairRule, rowCost } from '../core/evaluate.ts';
+import type { FairItem } from '../core/evaluate.ts';
+import { dayCost, fairCost, fairItems, rowCost } from '../core/evaluate.ts';
 import type { Problem } from '../core/problem.ts';
 import { C } from '../core/problem.ts';
 import { assignSectors, sectorCosts } from '../core/sectors.ts';
@@ -9,7 +10,7 @@ import { sectorNeed, shortCost } from './common.ts';
 /** 부분 비용을 들고 있다가 바뀐 행·날짜만 다시 계산하는 평가기 */
 export class Evaluator {
   p: Problem; x: Grid; off: Uint8Array[];
-  row: Float64Array; day: Float64Array; fair = new Float64Array(3); cnt: Int32Array[]; total = 0;
+  row: Float64Array; day: Float64Array; fair: Float64Array; items: FairItem[]; cnt: Int32Array[]; total = 0;
   private prof: Int16Array[] = []; private costs: number[][] = []; private cache = new Map<string, number>(); private short: number;
 
   constructor(p: Problem, x: Grid) {
@@ -22,25 +23,27 @@ export class Evaluator {
       return ids.get(key)!;
     })));
     this.row = new Float64Array(p.nurses.length); this.day = new Float64Array(p.T);
-    this.cnt = FAIR.map(() => new Int32Array(p.nurses.length));
+    this.items = fairItems(p); this.fair = new Float64Array(this.items.length);
+    this.cnt = this.items.map(() => new Int32Array(p.nurses.length));
     for (let n = 0; n < p.nurses.length; n++) {
       this.row[n] = rowCost(p, n, x[n], this.off[n]);
-      for (let t = 0; t < p.T; t++) FAIR.forEach((k, i) => { if (fairHit(p, k, t, x[n][C + t])) this.cnt[i][n]++; });
+      for (let t = 0; t < p.T; t++) this.items.forEach((k, i) => { if (k.hit(t, x[n][C + t], p.offCount[n][t])) this.cnt[i][n]++; });
     }
     for (let t = 0; t < p.T; t++) this.day[t] = this.dayTotal(t);
-    FAIR.forEach((_, i) => { this.fair[i] = this.fairOf(i); });
+    this.items.forEach((_, i) => { this.fair[i] = this.fairOf(i); });
     this.total = this.sum();
   }
   sum() { return [this.row, this.day, this.fair].reduce((a, v) => a + v.reduce((b, c) => b + c, 0), 0); }
   /** 편차 벌점은 최다·최소인 사람만 보므로, 탐색 방향을 잡기 위해 분산을 조금 더한다(결과 점수에는 넣지 않는다). */
-  guide(i: number) {
-    const pool = this.p.pools[FAIR[i]], w = fairRule(this.p, FAIR[i]);
-    if (w.mode === 'off' || pool.length < 2) return 0;
+  guide() { let g = 0; for (let i = 0; i < this.items.length; i++) g += this.guideOf(i); return g; }
+  private guideOf(i: number) {
+    const { pool, rule } = this.items[i], w = this.p.cfg.settings.constraints.rules[rule];
+    if (w.mode === 'off') return 0;
     let s = 0, q = 0;
     for (const n of pool) { const c = this.cnt[i][n]; s += c; q += c * c; }
     return 0.15 * (w.mode === 'hard' ? 20 : w.weight) * (q - (s * s) / pool.length);
   }
-  fairOf(i: number) { const c = this.cnt[i]; return fairCost(this.p, FAIR[i], (n) => c[n]); }
+  fairOf(i: number) { const c = this.cnt[i]; return fairCost(this.p, this.items[i], (n) => c[n]); }
 
   dayTotal(t: number): number {
     const { p, x } = this, i = C + t;
@@ -84,13 +87,13 @@ function initial(p: Problem, rng: Rng): Grid {
   for (let t = 0; t < p.T; t++) for (let k = p.S; k >= 1; k--) {
     const need = p.need[t][k];
     if (!need) continue;
-    let have = x.filter((r, n) => r[C + t] === k && !p.shadow[n][t]).length;
+    let have = x.filter((r, n) => !p.shadow[n][t] && (r[C + t] === k || (k === p.day && p.asDay[n] && r[C + t] > 0))).length;
     const cand = p.nurses.map((_, n) => n).filter((n) => p.fixed[n][t] === -1 && !p.shadow[n][t] && !x[n][C + t] && p.allowed[n][k]).map((n) => {
       const a = rowCost(p, n, x[n], off[n]); x[n][C + t] = k;
       const b = rowCost(p, n, x[n], off[n]); x[n][C + t] = 0;
       return { n, v: b - a + load[n] * 8 + rng() * 5 };
     }).sort((a, b) => a.v - b.v);
-    for (const { n } of cand) { if (have >= need.min) break; x[n][C + t] = k; load[n]++; have++; }
+    for (const { n } of cand) { if (have >= Math.max(need.min, need.base)) break; x[n][C + t] = k; load[n]++; have++; }
   }
   for (const f of p.follows) for (let t = 0; t < p.T; t++) {
     const s = x[f.b][C + t];
@@ -112,7 +115,7 @@ export function anneal(p: Problem, o: SaOptions): { x: Grid; cost: number } {
   if (!movable.length) return { x: best, cost: bestCost };
   const hot = o.start ? 8 : 40, cold = 0.4;
   const t0 = performance.now();
-  let guide = ev.guide(0) + ev.guide(1) + ev.guide(2);
+  let guide = ev.guide();
   let temp = hot, frac = 0, lastReport = 0;
   const ri = (n: number) => Math.floor(rng() * n);
   const cn: number[] = [], ct: number[] = [], cs: number[] = [];
@@ -156,7 +159,8 @@ export function anneal(p: Problem, o: SaOptions): { x: Grid; cost: number } {
     const apply = (dir: 1 | -1) => {
       for (let i = 0; i < cn.length; i++) {
         const r = x[cn[i]], j = C + ct[i], prev = r[j];
-        for (let f = 0; f < 3; f++) ev.cnt[f][cn[i]] += +fairHit(p, FAIR[f], ct[i], cs[i]) - +fairHit(p, FAIR[f], ct[i], prev);
+        const o = p.offCount[cn[i]][ct[i]];
+        for (let f = 0; f < ev.items.length; f++) ev.cnt[f][cn[i]] += +ev.items[f].hit(ct[i], cs[i], o) - +ev.items[f].hit(ct[i], prev, o);
         r[j] = cs[i]; cs[i] = prev;
         if (dir === 1) { oldRow.set(cn[i], ev.row[cn[i]]); oldDay.set(ct[i], ev.day[ct[i]]); }
       }
@@ -166,8 +170,8 @@ export function anneal(p: Problem, o: SaOptions): { x: Grid; cost: number } {
     for (const [k, v] of oldRow) { ev.row[k] = rowCost(p, k, x[k], ev.off[k]); delta += ev.row[k] - v; }
     const limit = -temp * Math.log(rng() + 1e-12);
     for (const [k, v] of oldDay) { ev.day[k] = ev.dayTotal(k); delta += ev.day[k] - v; }
-    for (let f = 0; f < 3; f++) { ev.fair[f] = ev.fairOf(f); delta += ev.fair[f] - oldFair[f]; }
-    guide = ev.guide(0) + ev.guide(1) + ev.guide(2);
+    for (let f = 0; f < ev.items.length; f++) { ev.fair[f] = ev.fairOf(f); delta += ev.fair[f] - oldFair[f]; }
+    guide = ev.guide();
     if (delta + guide - oldGuide <= limit) {
       ev.total += delta;
       if (ev.total < bestCost - 1e-9) { bestCost = ev.total; best = x.map((r) => r.slice()); }

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { baseDuties, defaultConstraints, need, sameNeeds } from '../core/defaults.ts';
 import { DOW, isDate, md, range } from '../core/dates.ts';
 import { exportHolidays, holidayName, importHolidays, missingYears, toggleHoliday } from '../core/holidays.ts';
+import { averageOff } from '../core/precheck.ts';
 import type { Config } from '../core/types.ts';
 import { Calendar, Check, Field, FileButton, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
@@ -12,7 +13,7 @@ function switchMode(c: Config, mode: 2 | 3) {
   const E = (id: string) => mode === 2 && id === 'E';
   s.shiftMode = mode;
   s.duties = [...baseDuties(mode), ...custom];
-  for (const d of baseDuties(mode)) s.needs[d.id] ??= sameNeeds(need(3, 5, s.sectors.map(() => 1)));
+  for (const d of baseDuties(mode)) s.needs[d.id] ??= sameNeeds(need(3, null, s.sectors.map(() => 1), 4));
   if (mode === 2) delete s.needs.E;
   const base = defaultConstraints(mode);
   k.maxConsecDuty = { ...base.maxConsecDuty, ...Object.fromEntries(custom.map((d) => [d.id, k.maxConsecDuty[d.id] ?? 0])) };
@@ -30,6 +31,7 @@ export function BasicTab({ store }: { store: Store }) {
   const date = (key: 'start' | 'end') => (
     <input type="date" value={s[key]} onChange={(e) => { const v = e.target.value; if (isDate(v)) edit((c) => { c.settings[key] = v; }); }} />
   );
+  const avg = useMemo(() => (days.length && days.length <= 92 ? averageOff(config) : null), [config]);
   const pick = picked && days.includes(picked) ? picked : null;
   const name = pick && holidayName(pick, s.holidayOverrides);
 
@@ -50,7 +52,7 @@ export function BasicTab({ store }: { store: Store }) {
           <Field label="기준 OFF 수"><Num label="기준 OFF 수" value={s.refOff} onChange={(v) => edit((c) => { c.settings.refOff = v!; })} /></Field>
           <Field label="기준 근무시간"><Num label="기준 근무시간" value={s.refHours} max={9999} onChange={(v) => edit((c) => { c.settings.refHours = v!; })} /></Field>
         </div>
-        {days.length ? <p className="hint">총 {days.length}일</p> : <p className="error">종료일이 시작일보다 빠릅니다.</p>}
+        {days.length ? <p className="hint">총 {days.length}일{avg != null && `. 지금 근무자로 기본 인원을 채우면 OFF는 한 사람 평균 약 ${Math.max(0, avg).toFixed(1)}개입니다. 기준 OFF 수가 이와 크게 다르면 기준에 맞추지 못하고 섹터 안에서 고르게 나눕니다.`}</p> : <p className="error">종료일이 시작일보다 빠릅니다.</p>}
       </Section>
 
       <Section title="듀티" hint="추가 유형은 근무자 관리에서 고정 듀티로 지정한 사람에게만 배정됩니다."

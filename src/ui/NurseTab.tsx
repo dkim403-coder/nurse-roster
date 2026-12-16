@@ -4,12 +4,17 @@ import { addDays, isDate, md, range } from '../core/dates.ts';
 import { dayType, holidayName } from '../core/holidays.ts';
 import { isExcluded } from '../core/problem.ts';
 import { cellLabel } from '../core/summary.ts';
-import type { ChargeLevel, Config, DayEntry, Nurse, WeeklyTarget } from '../core/types.ts';
+import type { ChargeLevel, Config, DayEntry, Nurse, Settings, WeeklyTarget } from '../core/types.ts';
 import { OFF } from '../core/types.ts';
 import { BulkDialog } from './BulkDialog.tsx';
 import { CHARGE, Calendar, Check, Field, ModePick, Num, Section } from './parts.tsx';
 import type { Store } from './store.ts';
 
+const bases = (s: Settings) => s.duties.filter((d) => !d.custom);
+/** 기본 듀티 하나만 하는 사람 */
+const dedicated = (n: Nurse, s: Settings) => n.allowed.length === 1 && bases(s).some((d) => d.id === n.allowed[0]);
+/** 상근처럼 추가 유형만 하는 사람 */
+const office = (n: Nurse, s: Settings) => n.allowed.length > 0 && !bases(s).some((d) => n.allowed.includes(d.id));
 const nextDay = (d?: string) => (d && isDate(d) ? addDays(d, 1) : '');
 
 const HS = ['hard', 'soft'] as const;
@@ -63,7 +68,7 @@ export function NurseTab({ store }: { store: Store }) {
                 <td><input aria-label="이름" className="short" value={n.name} onChange={(e) => set((x) => { x.name = e.target.value; })} /></td>
                 <td><select aria-label="본래 섹터" value={n.sector} onChange={(e) => set((x) => { x.sector = +e.target.value; x.exceptions = x.exceptions.filter((k) => k < x.sector); })}>{s.sectors.map((_, k) => <option key={k} value={k + 1}>{k + 1}</option>)}</select></td>
                 <td><select aria-label={`${n.name} 차지`} value={n.charge} onChange={(e) => set((x) => { x.charge = e.target.value as ChargeLevel; })}>{Object.entries(CHARGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + ' 고정' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : '', n.preceptor ? '프리셉터 기간' : '', n.novice ? '독립 초기' : ''].filter(Boolean).join(', ')}</td>
+                <td className="flags">{isExcluded(n, days) ? '장기휴가' : [n.allowed.length ? n.allowed.map((c) => cellLabel(c, s)).join('·') + (dedicated(n, s) ? ' 전담' : ' 고정') : n.prefer ? `${cellLabel(n.prefer.duty, s)} 선호 +${n.prefer.gap}` : '', n.counted === false ? '인원 제외' : n.counted && office(n, s) ? '데이 인원 포함' : '', n.partTimeMax != null ? `파트 ${n.partTimeMax}일` : '', n.preceptor ? '프리셉터 기간' : '', n.novice ? '독립 초기' : ''].filter(Boolean).join(', ')}</td>
               </tr>;
             })}
           </tbody></table></div>
@@ -85,6 +90,7 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
   const days = range(s.start, s.end);
   const wishOffs = days.filter((d) => n.entries[d]?.wish && n.entries[d].code === OFF).length;
   const others = config.nurses.filter((x) => x.id !== n.id);
+  const share = dedicated(n, s) ? 'only' : n.prefer ? 'prefer' : 'even';
   const upper = s.sectors.map((_, i) => i + 1).filter((k) => k < n.sector);
   const person = (value: string, onChange: (id: string) => void, label: string) =>
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>;
@@ -160,12 +166,23 @@ function Detail({ store, nurse: n, idx }: { store: Store; nurse: Nurse; idx: num
         <div className="set"><Check checked={!!n.novice} onChange={(b) => set((x) => { x.novice = b ? { from: nextDay(x.preceptor?.to), to: '' } : null; })}>독립 초기</Check>
           {n.novice && period(n.novice.from, n.novice.to, '독립 초기', (a, b) => set((x) => { x.novice = { from: a, to: b }; }))}
         </div>
-        {n.novice && <p className="hint">이 기간에는 최소 인원에는 세고 최대 인원에는 세지 않습니다. 오프가 기준 OFF 수({s.refOff}개)보다 많아지면 근무를 더 넣고, 이때 듀티 최대 인원을 {s.constraints.noviceExtra}명까지 넘길 수 있습니다. 근무시간은 기준({s.refHours}시간)을 넘기지 않습니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
+        {n.novice && <p className="hint">이 기간에는 최소 인원에는 세고 최대 인원에는 세지 않습니다. 오프가 기준 OFF 수({s.refOff}개)보다 많아지면 근무를 더 넣고, 이때 듀티 최대 인원(비웠으면 기본 인원)을 {s.constraints.noviceExtra}명까지 넘길 수 있습니다. 근무시간은 기준({s.refHours}시간)을 넘기지 않습니다. 날짜를 비우면 근무표 전체 기간입니다.</p>}
       </div>
 
       <h3>듀티와 섹터</h3>
       <div className="stack">
         <div className="set"><span className="cap">고정 듀티</span>{s.duties.map((d) => <Check key={d.id} checked={n.allowed.includes(d.id)} onChange={(b) => set((x) => { x.allowed = s.duties.map((t) => t.id).filter((t) => (t === d.id ? b : x.allowed.includes(t))); })}>{d.name}</Check>)}<span className="muted">{n.allowed.length ? '선택한 듀티에만 배정' : '선택이 없으면 기본 듀티 전체'}</span></div>
+        {!office(n, s) && <div className="set"><span className="cap">{bases(s).map((d) => d.name).join('·')}</span>
+          <span className="seg" role="group" aria-label="듀티 비율">{([['even', '균일'], ['prefer', '선호'], ['only', '전담']] as const).map(([k, l]) => <button type="button" key={k} className={share === k ? 'on' : ''} aria-pressed={share === k} onClick={() => set((x) => {
+            const duty = x.prefer?.duty ?? (dedicated(x, s) ? x.allowed[0] : 'N');
+            if (k === 'only') x.allowed = [duty]; else if (dedicated(x, s)) x.allowed = [];
+            x.prefer = k === 'prefer' ? { duty, gap: 4 } : null;
+          })}>{l}</button>)}</span>
+          {share !== 'even' && <select aria-label="선호 듀티" value={n.prefer?.duty ?? n.allowed[0]} onChange={(e) => set((x) => { if (x.prefer) x.prefer.duty = e.target.value; else x.allowed = [e.target.value]; })}>{bases(s).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}
+          {n.prefer && share === 'prefer' && <>다른 듀티보다 <Num label="선호 차이" min={1} max={31} value={n.prefer.gap} onChange={(v) => set((x) => { x.prefer!.gap = v!; })} /> 개 더</>}
+        </div>}
+        <div className="set"><span className="cap">인원 계산</span><Check checked={office(n, s) ? n.counted !== true : n.counted === false} onChange={(b) => set((x) => { x.counted = office(x, s) ? (b ? null : true) : b ? false : null; })}>그날 근무 인원에서 제외</Check>
+          <span className="muted">{office(n, s) ? (n.counted ? '데이 인원수에 포함 (섹터와 차지에는 세지 않음)' : '데이 인원수에 세지 않음') : n.counted === false ? '인원, 섹터, 차지에 세지 않음' : '맡은 듀티 인원에 포함'}</span></div>
         <div className="set"><span className="cap">예외 섹터</span>
           {n.exceptions.map((k, i) => <span className="tag" key={k}>{i + 1}순위 {s.sectors[k - 1]}
             {i > 0 && <button type="button" className="x" aria-label="우선순위 올리기" onClick={() => set((x) => { x.exceptions.splice(i, 1); x.exceptions.splice(i - 1, 0, k); })}>↑</button>}

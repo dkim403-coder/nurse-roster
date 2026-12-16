@@ -33,6 +33,11 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
     noviceMax: { mode: 'soft', weight: 15 },
     noviceOver: { mode: 'soft', weight: 2 },
     noviceOff: { mode: 'soft', weight: 10 },
+    staffBase: { mode: 'soft', weight: 30 },
+    offGoal: { mode: 'soft', weight: 3 },
+    fairOff: { mode: 'soft', weight: 15 },
+    offGap: { mode: 'hard', weight: 60 },
+    dutyMix: { mode: 'soft', weight: 6 },
     maxConsecDuty: { mode: 'hard', weight: 30 },
     maxConsecTotal: { mode: 'hard', weight: 40 },
     transition: { mode: 'hard', weight: 50 },
@@ -56,23 +61,24 @@ export const defaultConstraints = (mode: 2 | 3): Constraints => ({
   wishOffCap: 4,
   novicePerDuty: 1,
   noviceExtra: 1,
+  offGap: 2,
 });
 
-export const need = (min: number, max: number, sectors: number[]): StaffNeed => ({ min, max, charge: 1, sectors });
+export const need = (min: number, max: number | null, sectors: number[], base = min): StaffNeed => ({ min, base, max, charge: 1, sectors });
 export const sameNeeds = (n: StaffNeed): Record<DayType, StaffNeed> => ({
   weekday: structuredClone(n), weekend: structuredClone(n), holiday: structuredClone(n),
 });
 
 export const newNurse = (p: Partial<Nurse> = {}): Nurse => ({
   id: crypto.randomUUID(), group: 'A팀', title: '간호사', name: '새 근무자', sector: 1, exceptions: [],
-  charge: 'no', trainFrom: '', trainTo: '', preceptor: null, novice: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
+  charge: 'no', trainFrom: '', trainTo: '', preceptor: null, novice: null, counted: null, prefer: null, allowed: [], randomOff: 0, wishMode: 'hard', entries: {}, longLeaves: [],
   partTimeMax: null, minDays: null, maxDays: null, weekly: [], fairExclude: false, remark: '', ...p,
 });
 
 export const defaultSettings = (mode: 2 | 3): Settings => ({
   dept: '', start: '2026-12-16', end: '2027-01-15', shiftMode: mode, duties: baseDuties(mode), weekStart: 1,
   refOff: 10, refHours: 168, sectors: ['섹터 1', '섹터 2', '섹터 3'], chargeSeat: 'shared',
-  needs: Object.fromEntries(baseDuties(mode).map((d) => [d.id, sameNeeds(need(5, 7, [1, 2, 2]))])),
+  needs: Object.fromEntries(baseDuties(mode).map((d) => [d.id, sameNeeds(need(5, null, [1, 2, 2], 6))])),
   leaveTypes: defaultLeaves(), constraints: defaultConstraints(mode), holidayOverrides: {}, memos: {},
   pdf: { leaveColumns: ['annual'], remarkTitle: '노휴 사용', confirmDate: '11/26', showRoles: false },
   engine: { kind: 'auto', candidates: 3, timeLimit: 20 },
@@ -84,7 +90,7 @@ export function starterConfig(): Config {
   s.dept = '예시 병동';
   s.sectors = ['섹터 1'];
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
-  s.needs = { D: sameNeeds(need(1, 1, [1])), N: sameNeeds(need(1, 1, [1])) };
+  s.needs = { D: sameNeeds(need(1, null, [1])), N: sameNeeds(need(1, null, [1])) };
   const head = newNurse({ id: 'n1', group: '관리', title: '수간호사', name: '홍길동', allowed: ['P'] });
   return { settings: s, nurses: [head], mentors: [], avoids: [], carry: {} };
 }

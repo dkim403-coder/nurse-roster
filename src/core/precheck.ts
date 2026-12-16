@@ -1,7 +1,7 @@
 import { md, range } from './dates.ts';
 import type { Problem } from './problem.ts';
-import { sectorKind } from './problem.ts';
-import type { Config } from './types.ts';
+import { cap, compile, sectorKind } from './problem.ts';
+import type { Config, StaffNeed } from './types.ts';
 import { OFF } from './types.ts';
 
 /** 입력만 보고 알 수 있는 오류. 하나라도 있으면 생성하지 않는다. */
@@ -17,11 +17,13 @@ export function inputErrors(cfg: Config): string[] {
     const n = s.needs[d.id]?.[ty];
     if (!n) { out.push(`${d.name} ${label} 인원이 설정되지 않았습니다.`); continue; }
     const sum = n.sectors.reduce((a, b) => a + b, 0);
-    if (n.min > n.max) out.push(`${d.name} ${label}: 최소 인원(${n.min})이 최대 인원(${n.max})보다 많습니다.`);
+    const max = cap(n), top = n.max == null ? '기본' : '최대';
+    if (n.min > n.base) out.push(`${d.name} ${label}: 최소 인원(${n.min})이 기본 인원(${n.base})보다 많습니다.`);
+    if (n.max != null && n.base > n.max) out.push(`${d.name} ${label}: 기본 인원(${n.base})이 최대 인원(${n.max})보다 많습니다.`);
     const seat = s.chargeSeat === 'separate' ? n.charge : 0;
-    if (n.charge > n.max) out.push(`${d.name} ${label}: 차지 인원(${n.charge})이 최대 인원(${n.max})보다 많습니다.`);
-    if (seat && sum + seat > n.max) out.push(`${d.name} ${label}: 차지 ${seat}명과 섹터 필요 인원 ${sum}명의 합이 최대 인원(${n.max})보다 많습니다.`);
-    else if (sum > n.max) out.push(`${d.name} ${label}: 섹터 필요 인원 합(${sum})이 최대 인원(${n.max})보다 많습니다.`);
+    if (n.charge > max) out.push(`${d.name} ${label}: 차지 인원(${n.charge})이 ${top} 인원(${max})보다 많습니다.`);
+    if (seat && sum + seat > max) out.push(`${d.name} ${label}: 차지 ${seat}명과 섹터 필요 인원 ${sum}명의 합이 ${top} 인원(${max})보다 많습니다.`);
+    else if (sum > max) out.push(`${d.name} ${label}: 섹터 필요 인원 합(${sum})이 ${top} 인원(${max})보다 많습니다.`);
   }
   for (const n of cfg.nurses) {
     const w = days.filter((d) => n.entries[d]?.wish && n.entries[d].code === OFF).length;
@@ -51,9 +53,10 @@ export function capacityIssues(p: Problem): string[] {
       if (!nd) continue;
       const av = p.nurses.map((_, n) => n).filter((n) => free(n, t, k) && !p.shadow[n][t]);
       av.forEach((n) => any.add(n));
-      need += nd.min;
+      need += Math.max(0, nd.min - (k === p.day ? p.nurses.filter((_, n) => p.asDay[n] && p.fixed[n][t] !== 0).length : 0));
       const name = s.duties[k - 1].name;
-      if (R.staffing.mode === 'hard' && av.length < nd.min) out.push(`${md(p.days[t])} ${name}: 가능 인원 ${av.length}명 < 최소 ${nd.min}명.${who}`);
+      const extra = k === p.day ? p.nurses.filter((_, n) => p.asDay[n] && p.fixed[n][t] !== 0).length : 0;
+      if (R.staffing.mode === 'hard' && av.length + extra < nd.min) out.push(`${md(p.days[t])} ${name}: 가능 인원 ${av.length + extra}명 < 최소 ${nd.min}명.${who}`);
       const ch = av.filter((n) => p.capable[n][t]).length;
       if (R.charge.mode === 'hard' && nd.min > 0 && ch < nd.charge) out.push(`${md(p.days[t])} ${name}: 근무할 수 있는 차지 ${ch}명 < 필요 ${nd.charge}명.${who}`);
       if (R.sectorNeed.mode === 'hard') for (let x = 1; x <= p.K; x++) {
@@ -71,9 +74,29 @@ export function capacityIssues(p: Problem): string[] {
       sup += Math.min(Array.from(p.fixed[i]).filter((f, t) => f !== 0 && !p.shadow[i][t]).length, n.maxDays ?? Infinity, n.partTimeMax ?? Infinity);
       if (n.minDays != null && open < n.minDays) out.push(`${n.name}: 근무 가능한 날 ${open}일 < 최소 근무일수 ${n.minDays}일`);
     });
-    for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) dem += p.need[t][k]?.min ?? 0;
+    dem = demand(p, (n) => n.min);
     if (sup < dem) out.push(`기간 전체: 최대 근무일수 합 ${sup}일 < 필요한 근무 ${dem}일`);
   }
   return out;
 }
 
+
+/** 기간 전체에 필요한 근무 수. 데이에 세는 상근이 채우는 몫은 뺀다. */
+function demand(p: Problem, f: (n: StaffNeed) => number) {
+  let sum = 0;
+  for (let t = 0; t < p.T; t++) for (let k = 1; k <= p.S; k++) {
+    const n = p.need[t][k];
+    if (n) sum += Math.max(0, f(n) - (k === p.day ? p.nurses.filter((_, i) => p.asDay[i] && p.fixed[i][t] !== 0).length : 0));
+  }
+  return sum;
+}
+
+/** 기본 인원을 채울 때 한 사람에게 돌아가는 평균 OFF 수. 기준 OFF 수가 지킬 만한 값인지 보여주는 데 쓴다. */
+export function averageOff(cfg: Config): number | null {
+  const p = compile(cfg);
+  const full = p.nurses.map((_, i) => i).filter((i) => p.nurses[i].partTimeMax == null && p.base.some((b, k) => b && p.allowed[i][k]) && p.shadow[i].some((x) => !x));
+  if (!full.length) return null;
+  const part = p.nurses.reduce((a, n, i) => a + (n.partTimeMax != null && !p.shadow[i][0] ? n.partTimeMax : 0), 0);
+  const open = full.reduce((a, i) => a + p.days.filter((_, t) => !p.shadow[i][t] && (p.fixed[i][t] !== 0 || p.offCount[i][t])).length, 0);
+  return (open - Math.max(0, demand(p, (n) => n.base) - part)) / full.length;
+}

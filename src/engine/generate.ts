@@ -65,5 +65,8 @@ export async function generate({ cfg, locks, seed }: GenerateInput, loadSolver: 
   let x = anneal(q, { rng, ms: 4000 }).x;
   if (h) x = solveMilp(h, q, { seconds: 10, seed, start: x, elastic: true }).x ?? x;
   const roster = toRoster(q, x, locks);
+  // 원인을 찾다가 Hard를 모두 지키는 표가 나왔으면 그대로 쓴다
+  const found = check(p, roster);
+  if (!found.hard) return { ok: true, roster, penalty: found.penalty, note: '시간 초과 후 추가 탐색' };
   return { ok: false, proved, issues: capacityIssues(strict), violations: check(q, roster).violations.filter((v) => v.hard), roster };
 }

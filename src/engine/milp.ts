@@ -1,7 +1,7 @@
 import type { Highs } from 'highs';
-import { FAIR, fairHit, fairRule } from '../core/evaluate.ts';
+import { fairItems } from '../core/evaluate.ts';
 import type { Problem } from '../core/problem.ts';
-import { C, REST, weekStatus } from '../core/problem.ts';
+import { C, REST, cap, weekStatus } from '../core/problem.ts';
 import { HARD, sectorCosts } from '../core/sectors.ts';
 import { OFF } from '../core/types.ts';
 import type { Grid } from './common.ts';
@@ -132,6 +132,23 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
     const total = () => { const e = new Expr(); for (let t = 0; t < T; t++) e.plus(work(n, C + t)); return e; };
     if (nurse.minDays != null) lp.le(new Expr().plus(total(), -1), -nurse.minDays, R.workdays.mode, R.workdays.weight);
     if (nurse.maxDays != null) lp.le(total(), nurse.maxDays, R.workdays.mode, R.workdays.weight);
+    const want = p.offGoal[n];
+    if (want != null) {
+      const e = new Expr(); e.c = -want;
+      for (let t = 0; t < T; t++) if (p.offCount[n][t]) e.plus(rest(n, C + t));
+      lp.le([e, new Expr().plus(e, -1)], 0, R.offGoal.mode, R.offGoal.weight);
+    }
+    const mix = p.mix[n];
+    if (mix) {
+      const k = (s: number) => { const e = new Expr(); for (let t = 0; t < T; t++) e.plus(is(n, C + t, s)); return e; };
+      const es: Expr[] = [];
+      for (const a of mix.pref ? [mix.pref] : mix.duties) for (const b of mix.duties) if (a !== b) {
+        const e = k(a).plus(k(b), -1); e.c -= mix.gap;
+        es.push(e);
+        if (mix.pref) es.push(new Expr().plus(e, -1));
+      }
+      lp.le(es, 1, R.dutyMix.mode, R.dutyMix.weight);
+    }
     const goal = p.target[n];
     if (goal != null) lp.le([total(), new Expr().plus(total(), -1).plus(Object.assign(new Expr(), { c: 2 * goal }))], goal, R.noviceOff.mode, R.noviceOff.weight);
     if (nurse.partTimeMax != null) lp.le(total(), nurse.partTimeMax, 'hard', 0);
@@ -142,14 +159,16 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
       const need = p.need[t][s];
       if (!need) continue;
       const all = new Expr(), ch = new Expr(), nv = new Expr();
-      for (let n = 0; n < N; n++) { if (p.shadow[n][t]) continue; all.plus(is(n, C + t, s)); if (p.novice[n][t]) nv.plus(is(n, C + t, s)); if (p.capable[n][t]) ch.plus(is(n, C + t, s)); }
+      for (let n = 0; n < N; n++) { if (p.shadow[n][t]) continue; if (s === p.day && p.asDay[n]) all.plus(work(n, C + t)); all.plus(is(n, C + t, s)); if (p.novice[n][t]) nv.plus(is(n, C + t, s)); if (p.capable[n][t]) ch.plus(is(n, C + t, s)); }
+      const max = cap(need);
+      lp.le([new Expr().plus(all, -1).plus(Object.assign(new Expr(), { c: 2 * need.base })), new Expr().plus(all).plus(nv, -1)], need.base, R.staffBase.mode, R.staffBase.weight);
       if (p.noviceDay[t]) {
         const extra = new Expr().plus(all);
         extra.c -= c.noviceExtra;
-        lp.le([new Expr().plus(all).plus(nv, -1), extra], need.max, R.staffing.mode, R.staffing.weight);
-        lp.le(new Expr().plus(all), need.max, R.noviceOver.mode, R.noviceOver.weight);
+        lp.le([new Expr().plus(all).plus(nv, -1), extra], max, R.staffing.mode, R.staffing.weight);
+        lp.le(new Expr().plus(all), Math.min(need.base, max), R.noviceOver.mode, R.noviceOver.weight);
         lp.le(new Expr().plus(nv), c.novicePerDuty, R.noviceMax.mode, R.noviceMax.weight);
-      } else lp.le(new Expr().plus(all), need.max, R.staffing.mode, R.staffing.weight);
+      } else lp.le(new Expr().plus(all), max, R.staffing.mode, R.staffing.weight);
       lp.le(new Expr().plus(all, -1), -need.min, R.staffing.mode, R.staffing.weight);
       if (need.min > 0) lp.le(new Expr().plus(ch, -1), -need.charge, R.charge.mode, R.charge.weight);
       else if (need.charge) lp.le(p.nurses.map((_, n) => n).filter((n) => !p.shadow[n][t]).map((n) => new Expr().plus(is(n, C + t, s), need.charge).plus(ch, -1)), 0, R.charge.mode, R.charge.weight);
@@ -221,17 +240,19 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
     for (const m of p.avoids) lp.le(Array.from({ length: S }, (_, k) => is(m.a, C + t, k + 1).plus(is(m.b, C + t, k + 1))), 1, m.hard ? 'hard' : 'soft', c.weights.avoid);
   }
 
-  for (const k of FAIR) {
-    const rule = fairRule(p, k), pool = p.pools[k];
-    if (rule.mode === 'off' || pool.length < 2) continue;
-    const hi = lp.col(0, T), lo = lp.col(0, T);
-    for (const n of pool) {
+  for (const item of fairItems(p)) {
+    const hi = lp.col(0, T), lo = lp.col(0, T), gap = () => new Expr().add(hi).add(lo, -1);
+    for (const n of item.pool) {
       const e = new Expr();
-      for (let t = 0; t < T; t++) for (let s = 1; s <= S; s++) if (fairHit(p, k, t, s)) e.plus(is(n, C + t, s));
+      for (let t = 0; t < T; t++) {
+        if (item.off) { if (p.offCount[n][t]) e.plus(rest(n, C + t)); continue; }
+        for (let s = 1; s <= S; s++) if (item.hit(t, s, 0)) e.plus(is(n, C + t, s));
+      }
       lp.row(new Expr().plus(e).add(hi, -1), 0);
       lp.row(new Expr().plus(e, -1).add(lo), 0);
     }
-    lp.le(new Expr().add(hi).add(lo, -1), 1, rule.mode, rule.weight);
+    lp.le(gap(), 1, R[item.rule].mode, R[item.rule].weight);
+    if (item.off) lp.le(gap(), c.offGap, R.offGap.mode, R.offGap.weight);
   }
   return { lp, vars };
 }
@@ -258,9 +279,9 @@ export function solveMilp(h: Highs, p: Problem, o: { seconds: number; seed: numb
     } });
     const st = m.getModelStatus();
     if (st === K.modelStatus.infeasible) return { status: 'infeasible' };
+    // 시간 제한으로 끝나면 해가 없을 수 있고, 그때 해를 읽으면 오류가 나므로 먼저 확인한다
+    if (!Number.isFinite(m.getObjectiveValue()) || Number(m.info.get('primal_solution_status')) !== 2) return { status: 'unknown' };
     const col = m.getSolution().colValue;
-    // 시간 제한으로 끝나면 해가 없을 수 있으므로 실제로 정수해가 있는지 확인한다
-    if (!col.length || !Number.isFinite(m.getObjectiveValue()) || Number(m.info.get('primal_solution_status')) !== 2) return { status: 'unknown' };
     const x = p.nurses.map((_, n) => {
       const r = new Int8Array(C + p.T);
       r.set(p.carry[n]);

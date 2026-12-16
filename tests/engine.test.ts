@@ -1,7 +1,7 @@
 import loadHighs from 'highs';
 import { describe, expect, it } from 'vitest';
 import { inputErrors } from '../src/core/precheck.ts';
-import { likeLast, need, newNurse, sameNeeds, sampleConfig, starterConfig } from '../src/core/defaults.ts';
+import { likeLast, need, newNurse, sameNeeds, sampleConfig, defaultConstraints, starterConfig } from '../src/core/defaults.ts';
 import { check } from '../src/core/evaluate.ts';
 import { compile } from '../src/core/problem.ts';
 import { HARD } from '../src/core/sectors.ts';
@@ -27,7 +27,15 @@ function messy(seed: number): Config {
   k.rules.pattern.mode = 'soft';
   k.novicePerDuty = 1; k.noviceExtra = seed % 3;
   Object.assign(k, { maxConsecDuty: { D: 2, E: 2, N: 2 }, maxConsecTotal: 3, nightOffDays: 2, minRestHours: 26 });
-  for (const d of c.settings.duties) c.settings.needs[d.id] = sameNeeds(need(2, 3, [1, 1, 0]));
+  for (const d of c.settings.duties) c.settings.needs[d.id] = sameNeeds(need(2, seed % 5 ? 3 : null, [1, 1, 0], 2 + (seed % 2)));
+  c.settings.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#fff', custom: true });
+  c.nurses.push(newNurse({ id: 'n9', name: '상근', allowed: ['P'], counted: seed % 2 ? true : null }));
+  c.nurses[4].counted = seed % 4 ? null : false;
+  c.nurses[0].prefer = { duty: 'N', gap: seed % 4 };
+  c.nurses[3].prefer = { duty: 'D', gap: 2 };
+  c.nurses[5].allowed = ['D', 'N'];
+  for (const n of c.nurses) n.sector = Math.min(n.sector, 1 + (seed % 3)); // 섹터별 비교 인원을 바꿔 본다
+  k.offGap = 1 + (seed % 3);
   for (const x of Object.values(c.settings.needs.D)) x.charge = seed % 4 === 1 ? 2 : 1;
   for (const x of Object.values(c.settings.needs.N)) x.charge = seed % 3 === 0 ? 0 : 1;
   c.settings.needs.E.weekend = need(0, 3, [0, 1, 1]);
@@ -45,7 +53,7 @@ describe('검사기와 엔진의 점수 일치', () => {
     const h = await loadHighs();
     for (let seed = 1; seed <= 40; seed++) {
       const c = messy(seed), r = mulberry(seed + 100);
-      const locks: Roster = Object.fromEntries(c.nurses.map((n) => [n.id, Array.from({ length: 12 }, () => ({ c: ['OFF', 'OFF', 'D', 'E', 'N'][Math.floor(r() * 5)], lock: true }))]));
+      const locks: Roster = Object.fromEntries(c.nurses.map((n) => [n.id, Array.from({ length: 12 }, () => ({ c: (n.id === 'n9' ? ['OFF', 'P', 'P', 'OFF', 'annual'] : ['OFF', r() < 0.2 ? 'annual' : 'OFF', 'D', n.id === 'n5' ? 'D' : 'E', 'N'])[Math.floor(r() * 5)], lock: true }))]));
       const p = compile(c, { locks });
       const x = p.nurses.map((_, n) => Int8Array.from([...p.carry[n], ...p.fixed[n]]));
       const rep = check(p, toRoster(p, x, locks)), want = rep.hard * HARD + rep.penalty;
@@ -128,7 +136,7 @@ describe('생성', () => {
 
   it('막 독립한 사람은 기존 인원이 다 찬 날에도 넣어 근무일수를 채운다', async () => {
     const cfg = sampleConfig();
-    for (const x of Object.values(cfg.settings.needs.D)) x.max = x.min;
+    for (const x of Object.values(cfg.settings.needs.D)) { x.base = x.min; x.max = null; }
     const nv = cfg.nurses[10];
     nv.preceptor = { id: 'n04', from: '2026-12-16', to: '2026-12-22', mode: 'hard' };
     nv.novice = { from: '2026-12-23', to: '' }; nv.minDays = nv.maxDays = null;
@@ -138,6 +146,28 @@ describe('생성', () => {
     expect(out.ok).toBe(true);
     expect(rep.hard).toBe(0);
     expect(rep.violations.filter((v) => v.rule === 'noviceOff')).toEqual([]);
+  }, 40000);
+
+  it('평소에는 기본 인원으로 맞추고, 사람이 모자랄 때만 최소 인원까지 줄인다', async () => {
+    const cfg = tiny(Array.from({ length: 6 }, () => ({})), 14);
+    const s = cfg.settings;
+    Object.assign(s, { refOff: 7 });
+    s.needs.D = sameNeeds(need(1, null, [0, 0, 0], 2)); s.needs.N = sameNeeds(need(1, 3, [0, 0, 0], 1));
+    s.constraints = defaultConstraints(2); s.constraints.rules.charge.mode = 'off';
+    s.engine = { kind: 'auto', candidates: 1, timeLimit: 8 };
+    const out = await generate({ cfg, seed: 1 }, solver);
+    const per = (d: string) => compile(cfg).days.map((_, t) => cfg.nurses.filter((n) => out.roster[n.id][t].c === d).length);
+    expect(out.ok).toBe(true);
+    expect(new Set(per('D'))).toEqual(new Set([2]));
+    expect(new Set(per('N'))).toEqual(new Set([1]));
+    const offs = cfg.nurses.map((n) => out.roster[n.id].filter((c) => c.c === 'OFF').length);
+    expect(Math.max(...offs) - Math.min(...offs)).toBeLessThanOrEqual(1);
+    // 네 명이 8일까지만 일하면 기본 3명을 채울 수 없다
+    cfg.nurses = cfg.nurses.slice(0, 4);
+    for (const n of cfg.nurses) n.maxDays = 8;
+    const few = await generate({ cfg, seed: 1 }, solver);
+    expect(few.ok).toBe(true);
+    expect(check(compile(cfg), few.roster).violations.filter((v) => v.rule === 'staffBase').length).toBeGreaterThan(0);
   }, 40000);
 
   it('해가 없으면 증명하고 걸리는 날짜와 근무자를 알려준다', async () => {

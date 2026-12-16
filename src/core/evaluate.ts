@@ -1,13 +1,13 @@
 import { md } from './dates.ts';
 import type { Problem } from './problem.ts';
-import { C, REST, covers, sectorKind, weekStatus } from './problem.ts';
+import { C, REST, cap, covers, sectorKind, weekStatus } from './problem.ts';
 import { HARD } from './sectors.ts';
 import type { ItemWeightKey, Roster, RuleKey, Violation } from './types.ts';
 import { OFF } from './types.ts';
 
 export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty' | 'role' | 'preceptor', string> = {
   staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
-  charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
+  charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', staffBase: '기본 인원', offGoal: '기준 OFF 수', fairOff: '섹터 내 OFF 균등', offGap: '섹터 내 OFF 최대 차이', dutyMix: '데이·나이트 비율', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
   minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
   fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
   mentor: '동반 지정', avoid: '기피 쌍', wish: '희망 오프·휴가', weekly: '주간 갯수',
@@ -111,6 +111,25 @@ export function rowCost(p: Problem, n: number, r: Int8Array, off: Uint8Array, si
 
   if (N.minDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, N.minDays - worked, () => [], () => `근무 ${worked}일 (최소 ${N.minDays}일)`);
   if (N.maxDays != null) hit('workdays', R.workdays.mode, R.workdays.weight, worked - N.maxDays, () => [], () => `근무 ${worked}일 (최대 ${N.maxDays}일)`);
+  const want = p.offGoal[n];
+  if (want != null) {
+    let k = 0;
+    for (let i = C; i < end; i++) if (!r[i] && off[i]) k++;
+    hit('offGoal', R.offGoal.mode, R.offGoal.weight, Math.abs(k - want), () => [], () => `OFF ${k}개 (기준 ${want}개)`);
+  }
+  const mix = p.mix[n];
+  if (mix && R.dutyMix.mode !== 'off') {
+    const k = new Int16Array(p.S + 1);
+    for (let i = C; i < end; i++) k[r[i]]++;
+    const text = () => mix.duties.map((s) => `${short(s)} ${k[s]}`).join(', ');
+    let lo = Infinity, hi = -Infinity;
+    for (const s of mix.duties) {
+      if (s === mix.pref) continue;
+      const v = mix.pref ? k[mix.pref] - k[s] - mix.gap : k[s];
+      lo = Math.min(lo, v); hi = Math.max(hi, v);
+    }
+    hit('dutyMix', R.dutyMix.mode, R.dutyMix.weight, (mix.pref ? Math.max(hi, -lo) : hi - lo) - 1, () => [], () => (mix.pref ? `${text()} (${short(mix.pref)} ${mix.gap}개 더 선호)` : `${text()} (균일)`));
+  }
   const goal = p.target[n];
   if (goal != null) hit('noviceOff', R.noviceOff.mode, R.noviceOff.weight, Math.abs(worked - goal), () => [], () => `근무 ${worked}일 (기준 OFF 수와 근무시간에 맞춘 ${goal}일)`);
   if (N.partTimeMax != null) hit('partTime', 'hard', 0, worked - N.partTimeMax, () => [], () => `근무 ${worked}일 (파트타임 최대 ${N.partTimeMax}일)`);
@@ -131,18 +150,20 @@ export function dayCost(p: Problem, t: number, state: (n: number) => number, sin
     sink?.(rule, mode === 'hard', w, count, ns, [t], msg);
   };
   const cnt = new Int16Array(p.S + 1), ch = new Int16Array(p.S + 1), tr = new Int16Array(p.S + 1), nv = new Int16Array(p.S + 1);
-  for (let n = 0; n < p.nurses.length; n++) { if (p.shadow[n][t]) continue; const s = state(n); cnt[s]++; if (p.novice[n][t]) nv[s]++; if (p.capable[n][t]) ch[s]++; else if (p.train[n][t]) tr[s]++; }
+  let office = 0; // 데이 인원에 더하는 상근
+  for (let n = 0; n < p.nurses.length; n++) { if (p.shadow[n][t]) continue; const s = state(n); if (s && p.asDay[n]) office++; cnt[s]++; if (p.novice[n][t]) nv[s]++; if (p.capable[n][t]) ch[s]++; else if (p.train[n][t]) tr[s]++; }
   for (let s = 1; s <= p.S; s++) {
     const need = p.need[t][s];
     if (!need) continue;
-    const name = p.cfg.settings.duties[s - 1].short, k = cnt[s];
+    const name = p.cfg.settings.duties[s - 1].short, own = cnt[s], k = own + (s === p.day ? office : 0), max = cap(need);
     hit('staffing', R.staffing.mode, R.staffing.weight, need.min - k, [], () => `${name} ${k}명 (최소 ${need.min}명)`);
-    hit('staffing', R.staffing.mode, R.staffing.weight, overMax(p, k, nv[s], need.max), [], () => `${name} ${k}명 (최대 ${need.max}명${nv[s] ? `, 독립 초기 ${nv[s]}명 포함` : ''})`);
+    hit('staffing', R.staffing.mode, R.staffing.weight, overMax(p, k, nv[s], max), [], () => `${name} ${k}명 (최대 ${max}명${nv[s] ? `, 독립 초기 ${nv[s]}명 포함` : ''})`);
+    hit('staffBase', R.staffBase.mode, R.staffBase.weight, Math.max(need.base - k, k - nv[s] - need.base), [], () => `${name} ${k}명 (기본 ${need.base}명)`);
     if (p.noviceDay[t]) {
-      hit('noviceOver', R.noviceOver.mode, R.noviceOver.weight, k - need.max, [], () => `${name} ${k}명 (최대 ${need.max}명보다 ${k - need.max}명 많음)`);
+      hit('noviceOver', R.noviceOver.mode, R.noviceOver.weight, k - Math.min(need.base, max), [], () => `${name} ${k}명 (기본 ${need.base}명보다 ${k - need.base}명 많음)`);
       hit('noviceMax', R.noviceMax.mode, R.noviceMax.weight, nv[s] - c.novicePerDuty, [], () => `${name} 독립 초기 ${nv[s]}명 (${c.novicePerDuty}명까지)`);
     }
-    if (k > 0 || need.min > 0) hit('charge', R.charge.mode, R.charge.weight, need.charge - ch[s], [], () => `${name} 차지 가능자 ${ch[s]}명 (필요 ${need.charge}명)`);
+    if (own > 0 || need.min > 0) hit('charge', R.charge.mode, R.charge.weight, need.charge - ch[s], [], () => `${name} 차지 가능자 ${ch[s]}명 (필요 ${need.charge}명)`);
     if (need.charge) hit('trainee', R.trainee.mode, R.trainee.weight, tr[s] - 1, [], () => `${name} 차지 트레이닝 ${tr[s]}명 (1명까지)`);
   }
   for (const m of p.mentors) {
@@ -162,31 +183,43 @@ export function dayCost(p: Problem, t: number, state: (n: number) => number, sin
   return cost;
 }
 
-export const FAIR = ['night', 'weekend', 'holiday'] as const;
-export type FairKey = (typeof FAIR)[number];
-const FAIR_RULE = { night: 'fairNight', weekend: 'fairWeekend', holiday: 'fairHoliday' } as const;
-export const fairRule = (p: Problem, k: FairKey) => p.cfg.settings.constraints.rules[FAIR_RULE[k]];
-
-/** t일에 상태 s인 것이 공정성 항목 k에 세어지는지 */
-export function fairHit(p: Problem, k: FairKey, t: number, s: number): boolean {
-  if (!s) return false;
-  if (k === 'night') return s === p.night;
-  if (k === 'holiday') return p.types[t] === 'holiday';
-  return isWeekend(p, t);
+/** 여러 사람의 횟수를 견주는 항목. hit은 t일의 상태 s(쉬는 날이면 off=OFF로 세는지)가 세어지는지 */
+export interface FairItem { rule: RuleKey; off: boolean; pool: number[]; hit: (t: number, s: number, off: number) => boolean }
+const cache = new WeakMap<Problem, FairItem[]>();
+export function fairItems(p: Problem): FairItem[] {
+  let v = cache.get(p);
+  if (!v) {
+    const weekend = p.days.map((d) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w === 0 || w === 6; });
+    v = [
+      { rule: 'fairNight', off: false, pool: p.pools.night, hit: (_, s) => s > 0 && s === p.night },
+      { rule: 'fairWeekend', off: false, pool: p.pools.weekend, hit: (t, s) => s > 0 && weekend[t] },
+      { rule: 'fairHoliday', off: false, pool: p.pools.holiday, hit: (t, s) => s > 0 && p.types[t] === 'holiday' },
+      ...p.offPools.map((pool): FairItem => ({ rule: 'fairOff', off: true, pool, hit: (_, s, off) => !s && off > 0 })),
+    ];
+    const R = p.cfg.settings.constraints.rules;
+    v = v.filter((x) => x.pool.length > 1 && (R[x.rule].mode !== 'off' || (x.off && R.offGap.mode !== 'off')));
+    cache.set(p, v);
+  }
+  return v;
 }
-const isWeekend = (p: Problem, t: number) => { const w = new Date(p.days[t] + 'T00:00:00Z').getUTCDay(); return w === 0 || w === 6; };
 
-/** 편차 1까지는 나누어떨어지지 않아 생길 수 있으므로, 그보다 큰 만큼만 벌점을 준다. */
-export function fairCost(p: Problem, k: FairKey, count: (n: number) => number, sink?: Sink): number {
-  const rule = fairRule(p, k), pool = p.pools[k];
-  if (rule.mode === 'off' || pool.length < 2) return 0;
+/** 편차 1까지는 나누어떨어지지 않아 생길 수 있으므로, 그보다 큰 만큼만 벌점을 준다. OFF는 허용 차이를 넘는 만큼을 따로 한 번 더 센다. */
+export function fairCost(p: Problem, item: FairItem, count: (n: number) => number, sink?: Sink): number {
+  const c = p.cfg.settings.constraints, { pool } = item;
   let lo = pool[0], hi = pool[0];
   for (const n of pool) { if (count(n) < count(lo)) lo = n; if (count(n) > count(hi)) hi = n; }
-  const gap = count(hi) - count(lo) - 1;
-  if (gap <= 0) return 0;
-  const hard = rule.mode === 'hard';
-  sink?.(FAIR_RULE[k], hard, rule.weight, gap, [hi, lo], [], () => `최다 ${count(hi)}회, 최소 ${count(lo)}회`);
-  return gap * (hard ? HARD : rule.weight);
+  const gap = count(hi) - count(lo);
+  let cost = 0;
+  const hit = (key: RuleKey, over: number, tail: string) => {
+    const rule = c.rules[key], hard = rule.mode === 'hard';
+    if (rule.mode === 'off' || over <= 0) return;
+    cost += over * (hard ? HARD : rule.weight);
+    const unit = item.off ? '개' : '회';
+    sink?.(key, hard, rule.weight, over, [hi, lo], [], () => `${item.off ? `${p.cfg.settings.sectors[p.nurses[pool[0]].sector - 1]} OFF ` : ''}최다 ${count(hi)}${unit}, 최소 ${count(lo)}${unit}${tail}`);
+  };
+  hit(item.rule, gap - 1, '');
+  if (item.off) hit('offGap', gap - c.offGap, ` (차이 ${c.offGap}개까지)`);
+  return cost;
 }
 
 export interface Report { violations: Violation[]; hard: number; penalty: number }
@@ -253,9 +286,9 @@ export function check(p: Problem, roster: Roster): Report {
     }
   }
 
-  for (const k of FAIR) fairCost(p, k, (n) => {
+  for (const item of fairItems(p)) fairCost(p, item, (n) => {
     let c = 0;
-    for (let t = 0; t < p.T; t++) if (fairHit(p, k, t, rows[n].r[C + t])) c++;
+    for (let t = 0; t < p.T; t++) if (item.hit(t, rows[n].r[C + t], rows[n].off[C + t])) c++;
     return c;
   }, sink);
 
