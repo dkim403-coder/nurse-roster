@@ -27,7 +27,7 @@ input.num { width: 72px; } input.tiny { width: 56px; } input.short { width: 84px
 .tabs button.on { color: var(--accent); border-color: var(--accent); font-weight: 700; }
 .spin { display: inline-block; width: 10px; height: 10px; margin-left: 6px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
-main { padding: 20px 24px 60px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+main { padding: 20px 24px 28px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
 .card > header { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .hint, .muted { color: var(--sub); } .hint { font-size: 13px; margin: 4px 0 10px; } .lead { max-width: 70ch; }
@@ -94,3 +94,7 @@ dialog { border: 0; border-radius: 12px; padding: 18px 20px; width: min(640px, 9
 .bulk { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 1.6fr); gap: 16px; margin-bottom: 14px; } .bulk > .scroll { max-height: 330px; overflow: auto; }
 textarea { font: inherit; color: inherit; width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
 @media (max-width: 640px) { .bulk { grid-template-columns: minmax(0, 1fr); } }
+
+.foot { padding: 0 24px 32px; color: var(--sub); font-size: 12px; line-height: 1.6; display: grid; gap: 6px; } .foot p { max-width: 90ch; } .foot b { color: var(--ink); margin-right: 4px; } .foot a { color: var(--accent); }
+@media (max-width: 640px) { .foot { padding: 0 12px 24px; } }
+@media print { .foot { display: none; } }

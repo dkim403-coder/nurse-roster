@@ -89,6 +89,9 @@ export function useStore(): Store {
   };
 }
 
+/** 읽지 못해 따로 남겨 둔 자료를 지운다 */
+export const clearBackup = () => localStorage.removeItem(`${KEY}-backup`);
+
 export function download(name: string, text: string) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
