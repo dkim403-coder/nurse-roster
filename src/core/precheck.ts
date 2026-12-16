@@ -10,7 +10,9 @@ export function inputErrors(cfg: Config): string[] {
   const days = range(s.start, s.end);
   if (!days.length) return ['근무표 시작일과 종료일을 확인하세요.'];
   if (days.length > 92) return ['근무표 기간은 92일까지 설정할 수 있습니다.'];
-  if (!cfg.nurses.length) return ['근무자가 없습니다.'];
+  const bases = s.duties.filter((d) => !d.custom).map((d) => d.id);
+  if (!cfg.nurses.some((n) => !n.allowed.length || n.allowed.some((a) => bases.includes(a))))
+    return [`${s.duties.filter((d) => !d.custom).map((d) => d.name).join('·')} 근무를 할 근무자가 없습니다. 근무자 관리에서 '여러 명 추가'로 이름을 넣어 주세요.`];
   for (const d of s.duties.filter((x) => !x.custom)) for (const [ty, label] of [['weekday', '평일'], ['weekend', '주말'], ['holiday', '공휴일']] as const) {
     const n = s.needs[d.id]?.[ty];
     if (!n) { out.push(`${d.name} ${label} 인원이 설정되지 않았습니다.`); continue; }

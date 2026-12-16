@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { parseBulk } from '../core/bulk.ts';
-import { newNurse } from '../core/defaults.ts';
+import { likeLast, newNurse } from '../core/defaults.ts';
 import type { ChargeLevel } from '../core/types.ts';
 import { CHARGE, Check, Dialog, Field } from './parts.tsx';
 import type { Store } from './store.ts';
 
 export function BulkDialog({ store, onClose, onAdded }: { store: Store; onClose: () => void; onAdded: () => void }) {
-  const { config, edit } = store, s = config.settings, last = config.nurses.at(-1);
+  const { config, edit } = store, s = config.settings, last = likeLast(config.nurses);
   const [text, setText] = useState('');
-  const [group, setGroup] = useState(last?.group ?? 'A팀');
-  const [title, setTitle] = useState(last?.title ?? '간호사');
+  const [group, setGroup] = useState(last.group ?? 'A팀');
+  const [title, setTitle] = useState(last.title ?? '간호사');
   const [sector, setSector] = useState(1);
   // 차지가 한 명도 없으면 근무표가 나오지 않으므로 기본은 가능으로 둔다
   const [charge, setCharge] = useState<ChargeLevel>('yes');

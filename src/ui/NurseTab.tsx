@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { newNurse } from '../core/defaults.ts';
+import { likeLast, newNurse } from '../core/defaults.ts';
 import { addDays, isDate, md, range } from '../core/dates.ts';
 import { dayType, holidayName } from '../core/holidays.ts';
 import { isExcluded } from '../core/problem.ts';
@@ -46,7 +46,7 @@ export function NurseTab({ store }: { store: Store }) {
       </div>
       {view === 'carry' ? <Carry store={store} /> : <div className="split">
         <Section title={`근무자 ${config.nurses.length}명`} actions={<>{picked.length > 0 && <button type="button" className="danger" onClick={removePicked}>선택한 {picked.length}명 삭제</button>}<button type="button" onClick={() => {
-          const last = config.nurses.at(-1), n = newNurse(last && { group: last.group, title: last.title, sector: last.sector, minDays: last.minDays, maxDays: last.maxDays });
+          const n = newNurse(likeLast(config.nurses));
           edit((c) => { c.nurses.push(n); }); setSel(n.id);
         }}>근무자 추가</button><button type="button" onClick={() => setBulk(true)}>여러 명 추가</button></>}>
           <div className="scroll list"><table className="people"><thead><tr><th><input type="checkbox" aria-label="모두 선택" title="모두 선택" disabled={!config.nurses.length} checked={picked.length > 0 && picked.length === config.nurses.length}

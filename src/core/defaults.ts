@@ -73,18 +73,21 @@ export const defaultSettings = (mode: 2 | 3): Settings => ({
   engine: { kind: 'auto', candidates: 3, timeLimit: 20 },
 });
 
-/** 처음 열었을 때의 예시. 바로 생성해 볼 수 있고 고칠 것이 적도록 5명, 섹터 1개로 둔다. */
+/** 처음 열었을 때의 예시. 지울 것이 없도록 근무자는 수간호사 한 명, 섹터는 1개만 둔다. */
 export function starterConfig(): Config {
   const s = defaultSettings(2);
   s.dept = '예시 병동';
   s.sectors = ['섹터 1'];
   s.duties.push({ id: 'P', name: '상근', short: 'P', start: '08:30', end: '17:30', hours: 8, color: '#d5ecd2', custom: true });
   s.needs = { D: sameNeeds(need(1, 1, [1])), N: sameNeeds(need(1, 1, [1])) };
-  const nurses = ['한가온', '서다온', '윤새벽', '남도담', '오라온'].map((name, i) =>
-    newNurse({ id: `n${i + 1}`, name, title: i === 0 ? '책임간호사' : '간호사', charge: 'yes', maxDays: 14 }));
-  nurses[1].entries['2026-12-25'] = { code: 'OFF', wish: true };
-  nurses[2].entries['2027-01-07'] = { code: 'annual', wish: true };
-  return { settings: s, nurses, mentors: [], avoids: [], carry: {} };
+  const head = newNurse({ id: 'n1', group: '관리', title: '수간호사', name: '홍길동', allowed: ['P'] });
+  return { settings: s, nurses: [head], mentors: [], avoids: [], carry: {} };
+}
+
+/** 새 근무자의 기본값. 마지막 사람과 비슷하게 두되, 상근처럼 듀티가 고정된 사람의 직책과 그룹은 따라가지 않는다. */
+export function likeLast(nurses: Nurse[]): Partial<Nurse> {
+  const last = nurses.at(-1);
+  return last && !last.allowed.length ? { group: last.group, title: last.title, sector: last.sector, minDays: last.minDays, maxDays: last.maxDays } : {};
 }
 
 /** 가상 인물 30명의 예시 데이터. 테스트와 속도 측정에 쓴다 */

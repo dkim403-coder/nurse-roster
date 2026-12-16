@@ -1,6 +1,7 @@
 import loadHighs from 'highs';
 import { describe, expect, it } from 'vitest';
-import { need, sameNeeds, sampleConfig, starterConfig } from '../src/core/defaults.ts';
+import { inputErrors } from '../src/core/precheck.ts';
+import { likeLast, need, newNurse, sameNeeds, sampleConfig, starterConfig } from '../src/core/defaults.ts';
 import { check } from '../src/core/evaluate.ts';
 import { compile } from '../src/core/problem.ts';
 import { HARD } from '../src/core/sectors.ts';
@@ -64,14 +65,18 @@ describe('생성', () => {
     expect(out.roster[off.id].filter((x) => x.rnd)).toHaveLength(3);
   }, 40000);
 
-  it('처음 여는 5명 예시에서 바로 근무표가 나온다', async () => {
+  it('처음 상태는 수간호사 한 명이고, 5명만 넣어도 근무표가 나온다', async () => {
     const cfg = starterConfig();
+    expect(cfg.nurses.map((n) => n.title)).toEqual(['수간호사']);
+    expect(inputErrors(cfg)[0]).toContain('여러 명 추가');
+    for (let i = 0; i < 5; i++) cfg.nurses.push(newNurse({ ...likeLast(cfg.nurses), name: `직원${i}`, charge: 'yes' }));
+    expect(cfg.nurses[1].title).toBe('간호사');
+    expect(inputErrors(cfg)).toEqual([]);
     cfg.settings.engine = { kind: 'auto', candidates: 1, timeLimit: 5 };
-    expect(cfg.nurses).toHaveLength(5);
     const out = await generate({ cfg, seed: 1 }, solver);
     expect(out.ok).toBe(true);
-    const days = cfg.nurses.map((n) => out.roster[n.id].filter((c) => 'DN'.includes(c.c)).length);
-    expect(Math.max(...days)).toBeLessThanOrEqual(14);
+    const p = compile(cfg);
+    expect(out.roster.n1.map((c) => c.c)).toEqual(p.types.map((x) => (x === 'weekday' ? 'P' : 'OFF')));
   }, 20000);
 
   it('랜덤 오프 날짜는 시드마다 다르다', async () => {

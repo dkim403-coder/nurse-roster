@@ -42,7 +42,7 @@ const initial = (): { data: AppData; warn: string } => {
   try { return { data: parseAppData(JSON.parse(raw)), warn: '' }; }
   catch {
     localStorage.setItem(`${KEY}-backup`, raw);
-    return { data: fresh, warn: '저장된 자료를 읽지 못해 예시로 시작합니다. 읽지 못한 자료는 브라우저에 백업으로 남겨 두었습니다.' };
+    return { data: fresh, warn: '저장된 자료를 읽지 못해 처음 상태로 시작합니다. 읽지 못한 자료는 브라우저에 백업으로 남겨 두었습니다.' };
   }
 };
 

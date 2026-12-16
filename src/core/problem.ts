@@ -79,6 +79,10 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
   nurses.forEach((n, i) => {
     const f = new Int8Array(T).fill(-1), fs = new Int8Array(T), rc: string[] = [];
     const locked = opt.locks?.[n.id];
+    // 상근처럼 추가 유형 하나만 하는 사람은 필요 인원이 없으므로 평일 근무, 주말·공휴일 OFF로 정한다.
+    // 근무일수·주간 갯수·랜덤 오프를 따로 정했으면 그 값에 맞춰 엔진이 배정한다.
+    const office = n.allowed.length === 1 && s.duties.some((d) => d.custom && d.id === n.allowed[0])
+      && n.minDays == null && n.maxDays == null && n.partTimeMax == null && !n.randomOff && !n.weekly.length;
     days.forEach((d, t) => {
       let code = OFF;
       const long = covers(n.longLeaves, d), e = n.entries[d];
@@ -87,6 +91,7 @@ export function compile(cfg: Config, opt: { locks?: Roster; random?: Set<number>
         code = e.code;
         if (!e.wish || (!opt.relax && (e.mode ?? n.wishMode) === 'hard')) f[t] = REST;
       } else if (random[i].has(t)) f[t] = REST;
+      else if (office) f[t] = types[t] === 'weekday' ? st(n.allowed[0]) : REST;
       const L = locked?.[t];
       if (L?.lock) { f[t] = st(L.c); fs[t] = L.s ?? 0; if (!st(L.c)) code = L.c; }
       rc.push(code);
