@@ -6,7 +6,7 @@ import type { ItemWeightKey, Roster, RuleKey, Violation } from './types.ts';
 import { OFF } from './types.ts';
 
 export const LABEL: Record<RuleKey | ItemWeightKey | 'fixedDuty' | 'partTime' | 'leave' | 'sectorBan' | 'wishCap' | 'empty' | 'role' | 'preceptor', string> = {
-  staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
+  staffing: '듀티당 인원', sectorNeed: '섹터 필요 인원', sectorEven: '섹터 인원 균등', sectorCover: '하위 섹터 커버', sectorException: '예외 섹터 배치',
   charge: '차지 인원', trainee: '차지 트레이닝 겹침', noviceMax: '독립 초기 겹침', noviceOver: '독립 초기 인원 초과', noviceOff: '독립 초기 오프 맞춤', staffBase: '기본 인원', offGoal: '기준 OFF 수', fairOff: '섹터 내 OFF 균등', offGap: '섹터 내 OFF 최대 차이', dutyMix: '데이·나이트 비율', role: '차지 자리', preceptor: '프리셉터 동행', maxConsecDuty: '듀티별 최대 연속', maxConsecTotal: '복합 최대 연속', transition: '듀티 전환 금지',
   minRest: '최소 휴식시간', nightOff: '나이트 후 필수 오프', pattern: '징검다리 패턴', workdays: '근무일수',
   fairNight: '나이트 공정성', fairWeekend: '주말 공정성', fairHoliday: '공휴일 공정성',
@@ -282,6 +282,10 @@ export function check(p: Problem, roster: Roster): Report {
       if (R.sectorNeed.mode !== 'off') for (let x = 1; x <= p.K; x++) {
         const want = need.sectors[x - 1] ?? 0;
         if (got[x] < want) sink('sectorNeed', R.sectorNeed.mode === 'hard', R.sectorNeed.weight, want - got[x], [], [t], () => `${short} ${s.sectors[x - 1]} ${got[x]}명 (필요 ${want}명)`);
+      }
+      if (R.sectorEven.mode !== 'off') for (let x = 1; x <= p.K; x++) {
+        const want = p.goal[t][k][x - 1];
+        if (got[x] < want) sink('sectorEven', R.sectorEven.mode === 'hard', R.sectorEven.weight, want - got[x], [], [t], () => `${short} ${s.sectors[x - 1]} ${got[x]}명 (평소 ${want}명)`);
       }
     }
   }

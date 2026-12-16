@@ -56,6 +56,9 @@ describe('섹터 배정', () => {
   });
   it('채울 수 없는 자리는 부족으로 센다', () => {
     expect(assignSectors([[Infinity, 0]], [1, 1], 1000)).toEqual({ sector: [2], cost: 1000 });
+    // 필요 인원은 1명씩이어도 평소 인원(1, 2)에 맞춰 한 명을 내려보낸다
+    expect(assignSectors([[0, 1], [0, 1], [Infinity, 0]], [1, 1], 1000, [1, 2], 8)).toMatchObject({ cost: 1 });
+    expect(assignSectors([[0, 1]], [1, 1], 1000, [1, 2], 8)).toMatchObject({ cost: 1016 });
   });
 });
 

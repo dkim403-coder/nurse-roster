@@ -23,9 +23,15 @@ export const shortCost = (p: Problem) => {
   return r.mode === 'off' ? 0 : r.mode === 'hard' ? HARD : r.weight;
 };
 
+/** 평소 섹터 인원보다 한 명 모자랄 때의 벌점 */
+export const evenCost = (p: Problem) => {
+  const r = p.cfg.settings.constraints.rules.sectorEven;
+  return r.mode === 'off' ? 0 : r.mode === 'hard' ? HARD : r.weight;
+};
+
 /** 별도 차지 자리에서 트레이닝이 있으면 원래 차지가 섹터 1의 한 자리를 채운다. */
-export const sectorNeed = (p: Problem, t: number, k: number, training: boolean) =>
-  p.need[t][k]!.sectors.slice(0, p.K).map((v, i) => (i === 0 && training && p.separate ? Math.max(0, v - 1) : v));
+export const sectorNeed = (p: Problem, t: number, k: number, training: boolean, from = p.need[t][k]!.sectors) =>
+  from.slice(0, p.K).map((v, i) => (i === 0 && training && p.separate ? Math.max(0, v - 1) : v));
 
 /** 섹터를 배정해 화면에서 쓰는 근무표로 바꾼다. 잠금 표시는 그대로 옮긴다. */
 export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
@@ -45,7 +51,7 @@ export function toRoster(p: Problem, x: Grid, locks?: Roster): Roster {
     if (!need) continue;
     const r = pickRoles(p, t, k, (i) => x[i][C + t] === k);
     const who = p.nurses.map((_, i) => i).filter((i) => x[i][C + t] === k && !p.shadow[i][t] && !(p.separate && (r.seats.includes(i) || i === r.trainee || i === r.mentor)));
-    const { sector } = assignSectors(who.map((i) => sectorCosts(p, i, t)), sectorNeed(p, t, k, r.mentor >= 0), shortCost(p));
+    const { sector } = assignSectors(who.map((i) => sectorCosts(p, i, t)), sectorNeed(p, t, k, r.mentor >= 0), shortCost(p), sectorNeed(p, t, k, r.mentor >= 0, p.goal[t][k]), evenCost(p));
     who.forEach((i, j) => { out[p.nurses[i].id][t].s = sector[j]; });
     markRoles(p, t, k, (i) => out[p.nurses[i].id][t]);
   }

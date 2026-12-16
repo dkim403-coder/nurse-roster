@@ -179,7 +179,8 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
         lp.le(tr, 1, R.trainee.mode, R.trainee.weight);
       }
 
-      if (R.sectorNeed.mode === 'off') continue;
+      if (R.sectorNeed.mode === 'off' && R.sectorEven.mode === 'off') continue;
+      const usual = p.goal[t][s], want = need.sectors.slice(0, p.K).map((v, k) => Math.max(v, usual[k]));
       // 차지 자리에 앉아 섹터를 맡지 않는 사람. core/roles.ts의 pickRoles와 같은 규칙이다.
       const seated = new Map<number, number>(), training = new Expr();
       if (p.separate && need.charge) {
@@ -224,13 +225,14 @@ export function buildModel(p: Problem, elastic = false): MilpModel {
         got[b].plus(who);
         const moved = new Expr();
         cost.forEach((x, k) => {
-          if (k === b || x === Infinity || !(need.sectors[k] > 0)) return;
-          const z = lp.col(x - cost[b], need.sectors[k]);
+          if (k === b || x === Infinity || !(want[k] > 0)) return;
+          const z = lp.col(x - cost[b], want[k]);
           got[k].add(z); got[b].add(z, -1); moved.add(z);
         });
         if (moved.m.size) lp.row(moved.plus(who, -1), 0);
       }
       got.forEach((g, k) => { if (need.sectors[k] > 0) lp.le(new Expr().plus(g, -1), -need.sectors[k], R.sectorNeed.mode, R.sectorNeed.weight); });
+      got.forEach((g, k) => { if (usual[k] > 0) lp.le(new Expr().plus(g, -1), -usual[k], R.sectorEven.mode, R.sectorEven.weight); });
     }
     for (const m of p.mentors) lp.le(Array.from({ length: S }, (_, k) => is(m.a, C + t, k + 1).plus(is(m.b, C + t, k + 1), -1)), 0, m.hard ? 'hard' : 'soft', c.weights.mentor);
     for (const f of p.follows) if (f.days[t]) lp.le(Array.from({ length: S }, (_, k) => k + 1).flatMap((k) => {

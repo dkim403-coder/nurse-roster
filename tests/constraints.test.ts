@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { need, sameNeeds } from '../src/core/defaults.ts';
+import { compile } from '../src/core/problem.ts';
 import { counts, on, run, tiny } from './helpers.ts';
 
 describe('인원·섹터', () => {
@@ -142,6 +143,13 @@ describe('역할·쌍', () => {
     c.nurses[1].counted = true;
     expect(counts(c, '.', 'P')).toEqual({});
     expect(counts(c, 'D', 'P')).toEqual({ staffing: 1 });
+  });
+  it('섹터 인원이 평소보다 모자라면 벌점', () => {
+    const c = on(tiny([{ sector: 1 }, { sector: 2 }, { sector: 2 }, { sector: 2 }], 2), 'sectorEven', 'soft');
+    c.settings.needs.D = sameNeeds(need(2, null, [1, 1, 0], 3)); // 남는 한 자리는 사람이 많은 섹터 2로
+    expect(compile(c).goal.map((g) => g[1])).toEqual([[1, 2, 0], [1, 2, 0]]);
+    expect(counts(c, 'D/1 D/1', 'D/2 D/2', 'D/2 D/2', '. .')).toEqual({});
+    expect(counts(c, 'D/1 D/1', 'D/2 D/2', 'D/2 .', '. .')).toEqual({ sectorEven: 1 });
   });
   it('동반 지정: 신규가 일하는 날에는 선임이 같은 듀티에 있다', () => {
     const c = tiny([{}, {}], 3);

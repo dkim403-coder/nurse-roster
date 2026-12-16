@@ -5,16 +5,16 @@ import { C } from '../core/problem.ts';
 import { assignSectors, sectorCosts } from '../core/sectors.ts';
 import type { Grid, Rng } from './common.ts';
 import { pickRoles } from '../core/roles.ts';
-import { sectorNeed, shortCost } from './common.ts';
+import { evenCost, sectorNeed, shortCost } from './common.ts';
 
 /** 부분 비용을 들고 있다가 바뀐 행·날짜만 다시 계산하는 평가기 */
 export class Evaluator {
   p: Problem; x: Grid; off: Uint8Array[];
   row: Float64Array; day: Float64Array; fair: Float64Array; items: FairItem[]; cnt: Int32Array[]; total = 0;
-  private prof: Int16Array[] = []; private costs: number[][] = []; private cache = new Map<string, number>(); private short: number;
+  private prof: Int16Array[] = []; private costs: number[][] = []; private cache = new Map<string, number>(); private short: number; private even: number;
 
   constructor(p: Problem, x: Grid) {
-    this.p = p; this.x = x; this.short = shortCost(p);
+    this.p = p; this.x = x; this.short = shortCost(p); this.even = evenCost(p);
     this.off = p.nurses.map((_, n) => { const o = new Uint8Array(C + p.T); o.set(p.carryOff[n]); o.set(p.offCount[n], C); return o; });
     const ids = new Map<string, number>();
     p.nurses.forEach((_, n) => this.prof.push(Int16Array.from({ length: p.T }, (_, t) => {
@@ -48,7 +48,7 @@ export class Evaluator {
   dayTotal(t: number): number {
     const { p, x } = this, i = C + t;
     let cost = dayCost(p, t, (n) => x[n][i]);
-    if (!this.short) return cost;
+    if (!this.short && !this.even) return cost;
     for (let k = 1; k <= p.S; k++) {
       const need = p.need[t][k];
       if (!need) continue;
@@ -60,12 +60,12 @@ export class Evaluator {
         for (const n of r.seats) count[this.prof[n][t]]--;
         if (r.trainee >= 0) { training = true; count[this.prof[r.trainee][t]]--; count[this.prof[r.mentor][t]]--; }
       }
-      const key = `${p.types[t]}${k}${training}:${count.join()}`;
+      const key = `${p.types[t]}${k}/${p.goal[t][k].join()}/${training}:${count.join()}`;
       let v = this.cache.get(key);
       if (v === undefined) {
         const rows: number[][] = [];
         count.forEach((c, g) => { for (let j = 0; j < c; j++) rows.push(this.costs[g]); });
-        v = assignSectors(rows, sectorNeed(p, t, k, training), this.short).cost;
+        v = assignSectors(rows, sectorNeed(p, t, k, training), this.short, sectorNeed(p, t, k, training, p.goal[t][k]), this.even).cost;
         if (this.cache.size > 200000) this.cache.clear();
         this.cache.set(key, v);
       }
